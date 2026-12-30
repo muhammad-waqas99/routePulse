@@ -61,6 +61,8 @@ class ValidationReport(BaseModel):
 
     feasible: bool
     hard_violation_count: int
+    planned_cost: float | None = None
+    operating_budget: float | None = None
     violations: list[dict] = Field(default_factory=list)
     unverified_constraints: list[dict] = Field(default_factory=list)
 

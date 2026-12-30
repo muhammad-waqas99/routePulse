@@ -141,6 +141,9 @@ def _check_capacity(
     for trip_id, (route, vehicle, departure) in trip_specs.items():
         elapsed = 0.0
         for stop_index, _stop_id in enumerate(route.stop_ids):
+            breakdown = scenario.breakdowns_min.get(vehicle.vehicle_id)
+            if breakdown is not None and departure + elapsed >= breakdown:
+                break
             visits.append((departure + elapsed, trip_id, stop_index, route, vehicle))
             if stop_index < len(route.segment_travel_min):
                 elapsed += segment_duration_min(route, stop_index, scenario)
@@ -411,9 +414,13 @@ def validate_plan(
         )
 
                                                                              
+    planned_cost = 0.0
+    cost_known = True
     for vehicle_id, items in by_vehicle.items():
         vehicle = vehicles[vehicle_id]
         items.sort(key=lambda x: (x[0], x[2]))
+        for _, _, trip_id in items:
+            planned_cost += sum(trip_info[trip_id][0].segment_distance_km) * vehicle.cost_per_km
 
                                                                         
                                                                               
@@ -453,7 +460,10 @@ def validate_plan(
             origin = trip_info[previous[2]][0].stop_ids[-1]
             destination = trip_info[current[2]][0].stop_ids[0]
             movement = movements.get((origin, destination))
+            if movement is not None:
+                planned_cost += movement.distance * vehicle.cost_per_km
             if movement is None:
+                cost_known = False
                 unverified.append(_unverified("UNKNOWN_REPOSITIONING", f"{origin} to {destination}"))
             elif previous[1] + vehicle.turnaround_min <= current[0] < previous[1] + vehicle.turnaround_min + movement.minutes:
                 violations.append(_violation(
@@ -520,12 +530,21 @@ def validate_plan(
     if connections:
         _check_transfers(connections, trip_times, violations, unverified)
 
+    budget = scenario.operating_budget
+    planned_cost = round(planned_cost, 2)
+    if cost_known and budget is not None and planned_cost > budget:
+        violations.append(_violation(
+            "OPERATING_BUDGET_EXCEEDED", planned_cost=planned_cost, operating_budget=budget,
+            excess=round(planned_cost - budget, 2),
+        ))
     violations.sort(key=_sort_key)
     unverified.sort(key=lambda v: v["code"])
 
     feasible = len(violations) == 0 and len(unverified) == 0
     return {
         "feasible": feasible,
+        "planned_cost": planned_cost if cost_known else None,
+        "operating_budget": budget,
         "hard_violation_count": len(violations),
         "violations": violations,
         "unverified_constraints": unverified,

@@ -9,6 +9,7 @@ description = "RoutePulse campus transport prediction engine and optimizer"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "ortools==9.14.6206",
     "pydantic>=2.7,<3",
     "fastapi>=0.111,<0.116",
     "uvicorn[standard]>=0.30,<0.35",

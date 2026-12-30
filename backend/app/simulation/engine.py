@@ -423,12 +423,7 @@ class DiscreteEventSimulator:
             horizon_min=self.horizon_min,
             status="OK" if validation["feasible"] else "INVALID_PLAN",
             feasible=validation["feasible"],
-            validation={
-                "feasible": validation["feasible"],
-                "hard_violation_count": validation["hard_violation_count"],
-                "violations": validation["violations"],
-                "unverified_constraints": validation["unverified_constraints"],
-            },
+            validation=validation,
             metrics=metrics,
             passenger_outcomes=outcomes,
             events=self.events,

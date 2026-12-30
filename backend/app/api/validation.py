@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 from app.api import deps
 from app.schemas.metrics import ValidationReport
 from app.schemas.plan import Plan
+from app.schemas.planning import PlanningLimits
 from app.schemas.scenario import PassengerDemand
 from app.validation.constraints import validate_plan
 
@@ -26,7 +27,7 @@ class Connection(BaseModel):
     buffer_min: float | None = Field(default=None, ge=0, allow_inf_nan=False)
 
 
-class ValidateRequest(BaseModel):
+class ValidateRequest(PlanningLimits):
     """Request body for ``POST /api/v1/validate``."""
 
     scenario_id: str
@@ -38,7 +39,9 @@ class ValidateRequest(BaseModel):
 @router.post("/validate", response_model=ValidationReport)
 def validate_endpoint(request: ValidateRequest) -> dict:
     """Validate ``request.plan`` against the scenario and return the report."""
-    network, scenario = deps.planning_inputs(request.scenario_id)
+    network, scenario = deps.planning_inputs(
+        request.scenario_id, max_extra_trips=request.max_extra_trips, operating_budget=request.operating_budget,
+    )
     return validate_plan(
         network,
         request.plan,

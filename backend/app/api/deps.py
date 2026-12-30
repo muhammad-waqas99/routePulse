@@ -70,10 +70,14 @@ def load_demand() -> list[PassengerDemand] | None:
 
 def planning_inputs(
     scenario_id: str, horizon: int | None = None, max_extra_trips: int | None = None,
+    operating_budget: float | None = None,
 ) -> tuple[Network, Scenario]:
     try:
         network = load_network()
         scenario = load_scenario(scenario_id)
+        if operating_budget is not None:
+            cap = scenario.operating_budget
+            scenario.operating_budget = operating_budget if cap is None else min(cap, operating_budget)
         if horizon is not None:
             scenario.evaluation_horizon_min = horizon
         if max_extra_trips is not None:

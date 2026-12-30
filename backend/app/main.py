@@ -45,12 +45,14 @@ def create_app():
     from app.api.scenarios import router as scenarios_router
     from app.api.optimization import router as optimization_router
     from app.api.evaluation import router as evaluation_router
+    from app.api.recovery import router as recovery_router
     from app.api.runs import router as runs_router
 
     app.include_router(network_router)
     app.include_router(scenarios_router)
     app.include_router(optimization_router)
     app.include_router(evaluation_router)
+    app.include_router(recovery_router)
     app.include_router(runs_router)
     app.include_router(validation_router)
     app.include_router(operations_router)

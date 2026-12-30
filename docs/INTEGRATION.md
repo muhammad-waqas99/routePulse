@@ -13,6 +13,7 @@ The client uses `VITE_API_BASE_URL` as the backend origin and appends `/api/v1` 
 | `GET /api/v1/operations/overview` | Loads operational data, including routes, stops, vehicles, trips, demand, and alerts. |
 | `GET /api/v1/network` | Loads route segment travel and distance details. |
 | `GET /api/v1/scenarios` | Provides scenarios for the Recovery Planner and Performance Lab. |
+| `POST /api/v1/recover` | Replans future trips after a breakdown event. |
 | `POST /api/v1/evaluate` | Evaluates baseline and candidate plans. |
 | `GET /api/v1/evaluations` | Loads recent evaluation summaries. |
 | `GET /api/v1/evaluations/{evaluation_id}` | Loads details for a selected evaluation. |
@@ -80,8 +81,34 @@ Set `VITE_API_BASE_URL` in the frontend deployment to the backend's production U
 After changing frontend environment variables, rebuild and redeploy the frontend if required by the hosting platform.
 ## 6. Planning inputs and history
 
-The scenario list comes from the configured dataset. See [scenario configuration](SCENARIOS.md). The evaluation and optimization endpoints accept a positive `evaluation_horizon_min`, a nonnegative `max_extra_trips` and a positive `time_limit_seconds`. A request can tighten a scenario limit.
+The scenario list comes from the configured dataset. See [scenario configuration](SCENARIOS.md). The evaluation and optimization endpoints accept a positive `evaluation_horizon_min`, a nonnegative `max_extra_trips` and a positive `time_limit_seconds`. A request can tighten a scenario limit. The API uses `solver` set to `cp_sat` by default. Use `greedy` for comparison. The optional nonnegative `operating_budget` caps the full timetable including travel between trips. Submit the same budget and extra-trip limit to validation and recovery. Check `feasible` before using a plan. A diagnostic plan can exceed the budget.
 
 When demand is omitted, validation and evaluation load the configured demand file. An explicit empty list represents zero passengers. Missing demand leaves capacity unverified. To validate a custom evaluation, supply the same demand. Connection buffers must be nonnegative.
 
 The evaluation list returns summaries. Fetch a single evaluation for event logs, validation details and plans. Responses support gzip. Local SQLite history retains 30 evaluations and 100 runs. Serverless storage is temporary.
+
+## 7. Breakdown recovery
+
+Send the accepted plan and vehicle failure event to `POST /api/v1/recover`. Use minutes from midnight. The caller supplies events. There is no GPS subscription or automatic dispatch. The following PowerShell example uses the local API.
+
+```powershell
+$api = "http://127.0.0.1:8000/api/v1"
+$inputPlan = @{ scenario_id = "normal"; solver = "cp_sat" } | ConvertTo-Json
+$dispatch = Invoke-RestMethod -Method Post -Uri "$api/optimize" -ContentType application/json -Body $inputPlan
+if (-not $dispatch.feasible) { throw "No valid starting schedule" }
+$event = @{
+    scenario_id = "normal"
+    plan = $dispatch.plan
+    current_min = 463
+    failed_vehicle_ids = @("BUS02")
+} | ConvertTo-Json -Depth 12
+$recovery = Invoke-RestMethod -Method Post -Uri "$api/recover" -ContentType application/json -Body $event
+$recovery.future_feasible
+$recovery.interrupted_trip_ids
+$recovery.before
+$recovery.after
+```
+
+The search keeps departure times fixed. Trips that started before `current_min` keep their vehicle. The first attempt keeps healthy assignments. A second attempt can reassign healthy vehicles and drop future extra departures. Required trips remain mandatory. The default search allowance is three seconds. A late failure can leave too little time for another bus to reach the origin.
+
+Use the returned plan only when `future_feasible` is true. The full validation report retains historical breakdowns for interrupted trips. Those passengers are recorded as affected and the service is not replayed on a new bus. Both metric sets use the same disruption history. For a later event send the accepted plan and the returned `breakdowns_min` as `previous_breakdowns_min`. Keep the same demand if it was supplied explicitly.

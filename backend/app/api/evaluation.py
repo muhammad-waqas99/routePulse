@@ -15,6 +15,7 @@ from app.optimizer.fallback import fallback_plan
 from app.optimizer.scoring import normalize_objective_weights
 from app.optimizer.solve import optimize
 from app.schemas.plan import Plan
+from app.schemas.planning import PlanningOptions
 from app.schemas.scenario import PassengerDemand
 from app.simulation.store import save_run, simulate_run
 from app.simulation.models import SimulationResult
@@ -23,7 +24,7 @@ from app.validation.constraints import validate_plan
 router = APIRouter(prefix="/api/v1", tags=["evaluation"])
 
 
-class EvaluateRequest(BaseModel):
+class EvaluateRequest(PlanningOptions):
     """Request body for ``POST /api/v1/evaluate``.
 
     Plans may be supplied inline; when omitted the baseline defaults to the
@@ -32,12 +33,9 @@ class EvaluateRequest(BaseModel):
 
     scenario_id: str
     seed: int = 42
-    evaluation_horizon_min: int | None = Field(default=None, gt=0)
     baseline_plan: Plan | None = None
     candidate_plan: Plan | None = None
     demand: list[PassengerDemand] | None = None
-    max_extra_trips: int | None = Field(default=None, ge=0)
-    time_limit_seconds: int | None = Field(default=None, gt=0)
     objective_weights: dict[str, float] | None = None
 
 
@@ -87,7 +85,7 @@ def get_evaluation_endpoint(evaluation_id: str) -> EvaluateResponse:
 def evaluate_endpoint(request: EvaluateRequest) -> EvaluateResponse:
     """Simulate both plans against identical inputs and report the difference."""
     network, scenario = deps.planning_inputs(
-        request.scenario_id, request.evaluation_horizon_min, request.max_extra_trips,
+        request.scenario_id, request.evaluation_horizon_min, request.max_extra_trips, request.operating_budget,
     )
     demand = deps.resolve_demand(network, request.demand)
     notes: list[str] = []
@@ -114,7 +112,7 @@ def evaluate_endpoint(request: EvaluateRequest) -> EvaluateResponse:
             candidate_plan = optimize(
                 network,
                 scenario,
-                time_limit_seconds=request.time_limit_seconds,
+                solver=request.solver, time_limit_seconds=request.time_limit_seconds,
                 demand=demand,
                 objective_weights=weights,
             )

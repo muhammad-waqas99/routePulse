@@ -11,18 +11,16 @@ from app.optimizer.scoring import normalize_objective_weights
 from app.optimizer.solve import optimize
 from app.schemas.metrics import ValidationReport
 from app.schemas.plan import Plan
+from app.schemas.planning import PlanningOptions
 from app.validation.constraints import validate_plan
 
 router = APIRouter(prefix="/api/v1", tags=["optimization"])
 
 
-class OptimizeRequest(BaseModel):
+class OptimizeRequest(PlanningOptions):
     """Request body for ``POST /api/v1/optimize``."""
 
     scenario_id: str
-    evaluation_horizon_min: int | None = Field(default=None, gt=0)
-    max_extra_trips: int | None = Field(default=None, ge=0)
-    time_limit_seconds: int | None = Field(default=None, gt=0)
     objective_weights: dict[str, float] | None = None
 
 
@@ -41,7 +39,7 @@ class OptimizeResponse(BaseModel):
 def optimize_endpoint(request: OptimizeRequest) -> OptimizeResponse:
     """Run the vehicle-assignment optimizer and validate the candidate plan."""
     network, scenario = deps.planning_inputs(
-        request.scenario_id, request.evaluation_horizon_min, request.max_extra_trips,
+        request.scenario_id, request.evaluation_horizon_min, request.max_extra_trips, request.operating_budget,
     )
     notes: list[str] = []
     try:
@@ -56,7 +54,7 @@ def optimize_endpoint(request: OptimizeRequest) -> OptimizeResponse:
         plan = optimize(
             network,
             scenario,
-            time_limit_seconds=request.time_limit_seconds,
+            solver=request.solver, time_limit_seconds=request.time_limit_seconds,
             demand=demand,
             objective_weights=weights,
         )

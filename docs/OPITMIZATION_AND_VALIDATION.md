@@ -6,13 +6,16 @@ RoutePulse generates candidate vehicle assignment plans, validates operational c
 
 ## 1. Optimization
 
-RoutePulse uses a deterministic greedy algorithm with weighted candidate scoring to generate vehicle assignments.
+The planning API defaults to OR-Tools CP-SAT. Set `solver` to `greedy` to run the original heuristic. The default CP-SAT search allowance is five seconds. Building the model, validation and simulation can add time. The search can return different feasible solutions under a time limit.
 
-The planner considers vehicle availability, route compatibility, scheduling requirements, passenger demand, capacity, vehicle distance, and operating cost.
+1. Build a greedy starting schedule with up to one relief departure.
+2. Search departure windows in whole minutes while preserving vehicle and route order. The model estimates passenger coverage and waiting time. Keep a retimed plan only if independent validation passes and simulated weighted cost improves.
+3. Assign buses to trips and consider up to 60 ranked extra departures. The model enforces compatibility, availability, turnaround, empty travel and the budget. Simulated peak loads guide bus selection. For large networks with a common terminal and over 100 jobs, the search fixes eligible first jobs and limits alternative buses to reduce solve time.
+4. Check full passenger allocation and timetable constraints independently. Compare valid candidates by simulation score. A fallback status identifies a retained starting plan. If validation fails, the API returns findings and omits candidate performance.
 
-The planner ranks feasibility first, then hard and unverified finding counts, then weighted cost. A feasible baseline can win. When all candidates fail, the API returns a diagnostic plan and omits its performance comparison. The heuristic does not certify global optimality or prove infeasibility.
+`CP_SAT_OPTIMAL` applies only to the assignment model with its chosen departure times and candidate set. It does not certify global optimality of the simulated passenger outcome. `CP_SAT_NO_VALID_PLAN` means the search did not produce a validated schedule.
 
-The planner tries capacity relief and departure changes within the allowed windows. It orders optional departures by estimated unmet demand per service kilometre with stable tie breaks. Each insertion rebuilds the chronological assignment schedule and checks subsequent trips. A configured extra-trip limit constrains the search. The optional time limit is a cooperative search budget. Final validation and simulation may extend the request duration.
+The optional `operating_budget` covers all planned service and repositioning kilometres at the assigned vehicles' rates. The validator rounds the total to cents and reports `planned_cost` and `OPERATING_BUDGET_EXCEEDED` when applicable. A shorter simulation horizon or an interrupted trip can reduce simulated cost without reducing this budget charge.
 
 ## 2. Constraint Validation
 
@@ -85,7 +88,7 @@ flowchart TD
 flowchart LR
     A[React Frontend]
     B[FastAPI Backend]
-    C[Greedy Optimizer]
+    C[CP-SAT or Greedy Optimizer]
     D[Constraint Validator]
     E[Simulation Engine]
     F[Comparison Module]
@@ -106,7 +109,7 @@ flowchart LR
 |---|---|
 | Frontend | React, TypeScript, Vite |
 | Backend API | FastAPI |
-| Planning | Python greedy optimizer |
+| Planning | OR-Tools CP-SAT and Python greedy optimizer |
 | Validation | Constraint validator |
 | Simulation | Discrete-event simulation |
 | Data Models | Pydantic |

@@ -343,7 +343,14 @@ def optimize(network: Network, scenario: Scenario,
              prediction: Optional[PredictionOutput] = None,
              time_limit_seconds: Optional[int] = None,
              demand: Optional[list[PassengerDemand]] = None,
-             objective_weights: Optional[dict[str, float]] = None) -> Plan:
+             objective_weights: Optional[dict[str, float]] = None,
+             solver: str = "greedy") -> Plan:
+    if solver == "cp_sat":
+        from app.optimizer.cp_sat import plan_services
+
+        return plan_services(network, scenario, demand, objective_weights, time_limit_seconds)
+    if solver != "greedy":
+        raise ValueError("Unsupported solver")
     deadline = monotonic() + time_limit_seconds if time_limit_seconds else float("inf")
     network = apply_closures(network, scenario)
     weights = normalize_objective_weights(objective_weights)

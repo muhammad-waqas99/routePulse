@@ -42,4 +42,6 @@ $result.comparison.candidate_validation
 $result.candidate.metrics
 ```
 
+Set `operating_budget` to a nonnegative amount in the network's cost units to cap planned service and empty travel. To compare budget levels without editing scenario files, send the same scenario to `/api/v1/evaluate` with different budgets. Use the [recovery API](INTEGRATION.md#7-breakdown-recovery) to introduce a failure after accepting a schedule.
+
 Use `closed_links` for pairs of adjacent stop IDs. A closure without a path returns HTTP 422. The graph is an approximation based on route segments. The map continues to display the configured route geometry. Use `breakdowns_min` for failures at a specific time and `unavailable_vehicle_ids` for full-day outages. The simulator records stranded passengers. It does not dispatch a rescue bus or model passenger transfers.

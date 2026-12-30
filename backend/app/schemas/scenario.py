@@ -71,6 +71,7 @@ class Scenario(BaseModel):
     evaluation_horizon_min: int = Field(default=720, gt=0)
     breakdowns_min: dict[str, NonNegativeInt] = Field(default_factory=dict)
     closed_links: list[tuple[str, str]] = Field(default_factory=list)
+    operating_budget: NonNegativeFloat | None = None
     max_extra_trips: int | None = Field(default=None, ge=0)
     description: str = ""
     demand_multipliers: dict[str, NonNegativeFloat] = Field(default_factory=dict)

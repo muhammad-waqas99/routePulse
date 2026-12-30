@@ -133,7 +133,9 @@ The application entry point is `backend/app/main.py`. It creates the FastAPI app
 
 ### Planning and Optimization
 
-The active planning workflow uses `app/optimizer/solve.py` to generate a candidate vehicle assignment plan. The implementation uses deterministic greedy assignment and candidate scoring based on applicable planning inputs.
+The active planning workflow uses `app/optimizer/solve.py` to generate a candidate vehicle assignment plan. The API defaults to OR-Tools CP-SAT. A greedy plan seeds departure scheduling in `timing.py` and vehicle assignment in `cp_sat.py`. The validator checks full-timetable operating budgets. The API also accepts `solver` set to `greedy` for comparison.
+
+The recovery endpoint calls `app/optimizer/recovery.py` with the current plan and timestamped vehicle failures. It simulates the disruption before and after replanning. The caller carries the accepted plan and breakdown history between requests.
 
 The generated plan is checked independently by the validation module before it is used for candidate performance simulation.
 

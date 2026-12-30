@@ -11,6 +11,7 @@ from app.evaluation.comparison import compare_runs
 from app.optimizer.fallback import fallback_plan
 from app.optimizer.solve import optimize
 from app.schemas.plan import Plan
+from app.schemas.planning import PlanningOptions
 from app.schemas.scenario import PassengerDemand, Scenario
 from app.simulation.store import save_run, simulate_run
 from app.simulation.models import SimulationResult
@@ -19,13 +20,12 @@ from app.validation.constraints import validate_plan
 router = APIRouter(prefix="/api/v1", tags=["scenarios"])
 
 
-class RunRequest(BaseModel):
+class RunRequest(PlanningOptions):
     """Request body for ``POST /api/v1/scenarios/{scenario_id}/run``."""
 
     include_optimized: bool = False
     run_baseline: bool = True
     seed: int = 42
-    evaluation_horizon_min: int | None = Field(default=None, gt=0)
                                                                           
     plan: Plan | None = None
                                                                                
@@ -58,7 +58,9 @@ def run_scenario(scenario_id: str, request: RunRequest) -> RunResponse:
     when it is infeasible (with ``feasible: false``); the optimized candidate is
     simulated only when its hard constraints pass.
     """
-    network, scenario = deps.planning_inputs(scenario_id, request.evaluation_horizon_min)
+    network, scenario = deps.planning_inputs(
+        scenario_id, request.evaluation_horizon_min, request.max_extra_trips, request.operating_budget,
+    )
     demand = deps.resolve_demand(network, request.demand)
 
     notes: list[str] = []
@@ -82,7 +84,8 @@ def run_scenario(scenario_id: str, request: RunRequest) -> RunResponse:
             )
 
     if request.include_optimized:
-        candidate_plan = optimize(network, scenario, demand=demand)
+        candidate_plan = optimize(network, scenario, demand=demand, solver=request.solver,
+                                  time_limit_seconds=request.time_limit_seconds)
         candidate_validation = validate_plan(
             network, candidate_plan, scenario, demand=demand
         )

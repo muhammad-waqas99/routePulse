@@ -48,7 +48,9 @@ It helps explore transportation planning decisions using a configured campus net
 
 ### Planning and Simulation
 
-- Vehicle assignment and schedule constraint validation.
+- OR-Tools CP-SAT departure scheduling and vehicle assignment with independent validation.
+- Optional full-timetable operating budgets and extra-trip limits through the API.
+- Event-driven replanning after bus breakdowns through the [recovery API](docs/INTEGRATION.md#7-breakdown-recovery).
 - Passenger demand and vehicle movement simulation.
 - Scenario-based demand and travel-time adjustments.
 - Baseline-versus-candidate performance evaluation.
@@ -64,6 +66,7 @@ It helps explore transportation planning decisions using a configured campus net
 | Maps | Leaflet, React Leaflet |
 | Icons | Lucide React |
 | Backend | Python, FastAPI, Uvicorn |
+| Optimization | OR-Tools CP-SAT |
 | Data Validation | Pydantic |
 | Evaluation history | SQLite |
 | Testing | pytest, HTTPX |
@@ -257,6 +260,7 @@ The backend exposes REST endpoints for network data, scenarios, optimization, va
 | `GET` | `/health` | Check API health |
 | `GET` | `/api/v1/network` | Retrieve campus network data |
 | `GET` | `/api/v1/scenarios` | List disruption scenarios |
+| `POST` | `/api/v1/recover` | Reassign future service after a breakdown |
 | `POST` | `/api/v1/optimize` | Generate and validate a candidate plan |
 | `POST` | `/api/v1/validate` | Validate a submitted plan |
 | `POST` | `/api/v1/evaluate` | Compare baseline and candidate performance |
