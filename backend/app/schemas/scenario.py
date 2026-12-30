@@ -6,18 +6,18 @@ drive experiments.
 """
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field, NonNegativeFloat, NonNegativeInt, PositiveFloat
 
 
 class PassengerDemand(BaseModel):
     """A group of passengers arriving at an origin stop bound for a destination."""
 
-    demand_id: str
+    demand_id: str = Field(min_length=1)
     origin_stop_id: str
     destination_stop_id: str
     arrival_time_min: int
-    passenger_count: int
-    max_wait_min: int = 25
+    passenger_count: int = Field(ge=0)
+    max_wait_min: int = Field(default=25, ge=0)
     transfer_allowed: bool = True
 
 
@@ -64,10 +64,16 @@ class BusStatus(BaseModel):
 class Scenario(BaseModel):
     """A disruption scenario with multipliers and unavailability."""
 
+    model_config = ConfigDict(allow_inf_nan=False)
+
     scenario_id: str
     seed: int = 42
-    evaluation_horizon_min: int = 720
-    demand_multipliers: dict[str, float] = Field(default_factory=dict)
-    travel_time_multipliers: dict[str, float] = Field(default_factory=dict)
+    evaluation_horizon_min: int = Field(default=720, gt=0)
+    breakdowns_min: dict[str, NonNegativeInt] = Field(default_factory=dict)
+    closed_links: list[tuple[str, str]] = Field(default_factory=list)
+    max_extra_trips: int | None = Field(default=None, ge=0)
+    description: str = ""
+    demand_multipliers: dict[str, NonNegativeFloat] = Field(default_factory=dict)
+    travel_time_multipliers: dict[str, PositiveFloat] = Field(default_factory=dict)
     unavailable_vehicle_ids: list[str] = Field(default_factory=list)
-    vehicle_delays_min: dict[str, int] = Field(default_factory=dict)
+    vehicle_delays_min: dict[str, NonNegativeInt] = Field(default_factory=dict)

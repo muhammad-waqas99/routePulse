@@ -18,8 +18,8 @@ from __future__ import annotations
 
 from typing import Optional
 
-from app.schemas.network import Route
-from app.schemas.scenario import Scenario
+from app.schemas.network import Network, Route
+from app.schemas.scenario import PassengerDemand, Scenario
 
 
 def segment_duration_min(
@@ -53,3 +53,9 @@ def route_duration_min(
         segment_duration_min(route, i, scenario, segment_multipliers)
         for i in range(len(route.segment_travel_min))
     )
+
+
+def window_start(network: Network, demand: list[PassengerDemand] | None) -> int:
+    scheduled = [trip.departure_window_start_min for trip in network.trips]
+    arrivals = [group.arrival_time_min for group in demand or []]
+    return min(scheduled + arrivals, default=0)

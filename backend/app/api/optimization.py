@@ -20,6 +20,8 @@ class OptimizeRequest(BaseModel):
     """Request body for ``POST /api/v1/optimize``."""
 
     scenario_id: str
+    evaluation_horizon_min: int | None = Field(default=None, gt=0)
+    max_extra_trips: int | None = Field(default=None, ge=0)
     time_limit_seconds: int | None = Field(default=None, gt=0)
     objective_weights: dict[str, float] | None = None
 
@@ -38,26 +40,18 @@ class OptimizeResponse(BaseModel):
 @router.post("/optimize", response_model=OptimizeResponse)
 def optimize_endpoint(request: OptimizeRequest) -> OptimizeResponse:
     """Run the vehicle-assignment optimizer and validate the candidate plan."""
-    try:
-        network = deps.load_network()
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-    try:
-        scenario = deps.load_scenario(request.scenario_id)
-    except KeyError as exc:
-        raise HTTPException(
-            status_code=404, detail=f"unknown scenario_id: {request.scenario_id}"
-        ) from exc
-
+    network, scenario = deps.planning_inputs(
+        request.scenario_id, request.evaluation_horizon_min, request.max_extra_trips,
+    )
     notes: list[str] = []
     try:
         weights = normalize_objective_weights(request.objective_weights)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     if request.time_limit_seconds is not None:
-        notes.append("The current greedy optimizer does not support a time limit; this value was not applied.")
+        notes.append("The time limit bounds search. Validation and final simulation can take additional time.")
 
-    demand = deps.load_demand()
+    demand = deps.resolve_demand(network, None)
     try:
         plan = optimize(
             network,

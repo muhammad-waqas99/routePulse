@@ -10,8 +10,8 @@ from pydantic import BaseModel, Field
 
 
 class TripAssignment(BaseModel):
-    trip_id: str
-    route_id: str
+    trip_id: str = Field(min_length=1)
+    route_id: str = Field(min_length=1)
     vehicle_id: str
     departure_min: int
 

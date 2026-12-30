@@ -37,7 +37,7 @@ def _network() -> Network:
             departure_window_end_min=dep + 5,
         )
 
-    trips = [trip("T1", "V1", 60), trip("T2", "V1", 90), trip("T3", "V2", 70), trip("T4", "V2", 105)]
+    trips = [trip("T1", "V1", 60), trip("T2", "V1", 94), trip("T3", "V2", 70), trip("T4", "V2", 105)]
     return Network(stops=stops, routes=[route], vehicles=vehicles, trips=trips)
 
 
@@ -46,7 +46,7 @@ def _plan() -> Plan:
         plan_type="baseline",
         assignments=[
             TripAssignment(trip_id="T1", route_id="R1", vehicle_id="V1", departure_min=60),
-            TripAssignment(trip_id="T2", route_id="R1", vehicle_id="V1", departure_min=90),
+            TripAssignment(trip_id="T2", route_id="R1", vehicle_id="V1", departure_min=94),
             TripAssignment(trip_id="T3", route_id="R1", vehicle_id="V2", departure_min=70),
             TripAssignment(trip_id="T4", route_id="R1", vehicle_id="V2", departure_min=105),
         ],
@@ -77,7 +77,9 @@ def test_feasible_plan_serves_and_tracks_metrics() -> None:
     assert result.metrics.served_passengers == 8
     assert result.metrics.unserved_passengers == 0
     assert result.metrics.capacity_violations == 0
-    assert result.metrics.vehicle_km == pytest.approx(12.0)                              
+    assert result.metrics.service_km == pytest.approx(12.0)
+    assert result.metrics.deadhead_km == pytest.approx(6.0)
+    assert result.metrics.vehicle_km == pytest.approx(18.0)
     assert result.metrics.avg_wait_min > 0
     assert result.passenger_outcomes.waiting_at_horizon == 0
     assert result.events                             
@@ -118,7 +120,8 @@ def test_group_splits_at_capacity_and_remainder_abandons() -> None:
     assert result.metrics.served_passengers == 4
     assert result.metrics.abandoned_passengers == 2
     assert result.metrics.unserved_passengers == 2
-    assert result.metrics.capacity_violations == 0
+    assert result.metrics.capacity_violations == 1
+    assert result.metrics.onboard_overloads == 0
 
 
 def test_passengers_abandon_after_max_wait() -> None:

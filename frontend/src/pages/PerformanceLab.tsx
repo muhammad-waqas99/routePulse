@@ -189,10 +189,10 @@ export default function PerformanceLab() {
     };
     const baseline = selectedRunDetail?.baseline ? summarize(selectedRunDetail.baseline) : new Map<string, number>();
     const optimized = selectedRunDetail?.candidate ? summarize(selectedRunDetail.candidate) : new Map<string, number>();
-    return [...baseline.keys()].filter((vehicleId) => optimized.has(vehicleId)).sort().map((vehicleId) => ({
+    return [...new Set([...baseline.keys(), ...optimized.keys()])].sort().map((vehicleId) => ({
       vehicleId,
-      baseline: Number(baseline.get(vehicleId)!.toFixed(1)),
-      optimized: Number(optimized.get(vehicleId)!.toFixed(1)),
+      baseline: Number((baseline.get(vehicleId) ?? 0).toFixed(1)),
+      optimized: Number((optimized.get(vehicleId) ?? 0).toFixed(1)),
     }));
   }, [selectedRunDetail]);
 

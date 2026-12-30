@@ -1,65 +1,22 @@
 from __future__ import annotations
 
-from collections import Counter
+from time import monotonic
 from typing import Optional
 
-from app.prediction.predictor import PredictionOutput
+from app.mobility import apply_closures, movement_matrix
+from app.optimizer.model import assign_trips
 from app.optimizer.fallback import fallback_plan
-from app.optimizer.scoring import normalize_objective_weights, road_distance_matrix, score_plan
-from app.schemas.network import Network, Route, Trip, Vehicle
+from app.optimizer.scoring import normalize_objective_weights, score_plan
+from app.prediction.predictor import PredictionOutput
+from app.schemas.network import Network, Route
 from app.schemas.plan import Plan, TripAssignment
 from app.schemas.scenario import PassengerDemand, Scenario
+from app.simulation.travel_time import segment_duration_min, window_start
+from app.validation.constraints import CAPACITY_EXCEEDED, validate_plan
 
 
-def route_duration_min(route: Route) -> float:
-    return sum(route.segment_travel_min)
-
-
-def _duration_min(route: Route, scenario: Scenario) -> float:
-    """Trip duration exactly as the validator computes it."""
-    return route_duration_min(route) * scenario.travel_time_multipliers.get(
-        route.route_id, 1.0
-    )
-
-
-def _fits_availability(v: Vehicle, dep: float, end: float) -> bool:
-    return dep >= v.available_from_min and end <= v.available_until_min
-
-
-def _overlaps(busy: dict[str, list[tuple[float, float]]], vid: str, start: float, end: float) -> bool:
-    return any(start < e and s < end for s, e in busy.get(vid, []))
-
-
-def _can_assign(vid: str, dep: float, end: float, vehicles: dict[str, Vehicle],
-                busy: dict[str, list[tuple[float, float]]]) -> bool:
-    v = vehicles[vid]
-    return _fits_availability(v, dep, end) and not _overlaps(busy, vid, dep, end)
-
-
-def _mark_busy(busy: dict[str, list[tuple[float, float]]], vid: str,
-               start: float, end: float, turnaround: int) -> None:
-    busy.setdefault(vid, []).append((start, end + turnaround))
-
-
-def _headway_ok(route: Route, existing: list[float], dep: float) -> bool:
-    """Would inserting ``dep`` keep every route gap inside ``[min, max]``?"""
-    for other in existing:
-        gap = abs(dep - other)
-        if gap < route.min_headway_min or gap > route.max_headway_min:
-            return False
-    return True
-
-
-def _depot_vehicles(network: Network) -> dict[str, set[str]]:
-    """Vehicle ids whose ``initial_stop_id`` equals their route's start stop."""
-    vehicles = network.vehicles_by_id
-    return {
-        route.route_id: {
-            v.vehicle_id for v in vehicles.values()
-            if v.initial_stop_id == route.stop_ids[0]
-        }
-        for route in network.routes
-    }
+def _offset(route: Route, index: int, scenario: Scenario) -> int:
+    return sum(segment_duration_min(route, i, scenario) for i in range(index))
 
 
 def _peak_trip_loads(
@@ -67,7 +24,6 @@ def _peak_trip_loads(
     departures: dict[str, float],
     demand: Optional[list[PassengerDemand]],
     scenario: Scenario,
-    extra_trips: Optional[list[TripAssignment]] = None,
 ) -> dict[str, int]:
     if not demand:
         return {}
@@ -77,10 +33,6 @@ def _peak_trip_loads(
         (trip.trip_id, trip.route_id, departures[trip.trip_id])
         for trip in network.trips
     ]
-    trip_specs.extend(
-        (trip.trip_id, trip.route_id, trip.departure_min)
-        for trip in (extra_trips or [])
-    )
     segment_loads = {
         trip_id: [0] * max(0, len(routes[route_id].stop_ids) - 1)
         for trip_id, route_id, _departure in trip_specs
@@ -97,13 +49,7 @@ def _peak_trip_loads(
             if origin >= destination:
                 continue
 
-            multiplier = scenario.travel_time_multipliers.get(route_id, 1.0)
-            offset = 0
-            for segment_time in route.segment_travel_min[:origin]:
-                duration = int(round(segment_time * multiplier))
-                if segment_time > 0 and duration < 1:
-                    duration = 1
-                offset += duration
+            offset = _offset(route, origin, scenario)
             board_time = departure + offset
             if board_time < group.arrival_time_min:
                 continue
@@ -136,7 +82,7 @@ def _demand_extra_trips(
     if not demand or not base_assignments:
         return []
 
-    start_min = min(assignment.departure_min for assignment in base_assignments)
+    start_min = window_start(network, demand)
     horizon_end = start_min + scenario.evaluation_horizon_min
     extras: list[TripAssignment] = []
     existing_ids = {trip.trip_id for trip in network.trips}
@@ -151,17 +97,6 @@ def _demand_extra_trips(
 
         scheduled_departures = [assignment.departure_min for assignment in route_assignments]
         route_stops = {stop_id: index for index, stop_id in enumerate(route.stop_ids)}
-        multiplier = scenario.travel_time_multipliers.get(route.route_id, 1.0)
-
-        def offset_to_stop(stop_index: int) -> int:
-            total = 0
-            for segment_time in route.segment_travel_min[:stop_index]:
-                duration = int(round(segment_time * multiplier))
-                if segment_time > 0 and duration < 1:
-                    duration = 1
-                total += duration
-            return total
-
         route_demand = sorted(
             (
                 group for group in demand
@@ -176,7 +111,7 @@ def _demand_extra_trips(
 
         for group in route_demand:
             origin_index = route_stops[group.origin_stop_id]
-            stop_offset = offset_to_stop(origin_index)
+            stop_offset = _offset(route, origin_index, scenario)
 
             def serves(departure: int) -> bool:
                 board_time = departure + stop_offset
@@ -221,14 +156,13 @@ def _capacity_extra_trips(
     if not demand or not assignments:
         return []
 
-    from app.validation.constraints import CAPACITY_EXCEEDED, validate_plan
-
     report = validate_plan(
         network,
         Plan(plan_type="capacity_review", assignments=assignments),
         scenario,
         demand=demand,
     )
+    horizon_end = window_start(network, demand) + scenario.evaluation_horizon_min
     assignment_by_trip = {assignment.trip_id: assignment for assignment in assignments}
     routes = network.routes_by_id
     scheduled_by_route: dict[str, list[int]] = {}
@@ -250,14 +184,7 @@ def _capacity_extra_trips(
 
         origin_stop_id = route.stop_ids[segment_index]
         downstream = {stop_id: index for index, stop_id in enumerate(route.stop_ids[segment_index + 1 :], start=segment_index + 1)}
-        multiplier = scenario.travel_time_multipliers.get(route.route_id, 1.0)
-        offset = 0
-        for segment_time in route.segment_travel_min[:segment_index]:
-            duration = int(round(segment_time * multiplier))
-            if segment_time > 0 and duration < 1:
-                duration = 1
-            offset += duration
-
+        offset = _offset(route, segment_index, scenario)
         base_board_time = overloaded_trip.departure_min + offset
         impacted_groups = [
             group for group in demand
@@ -274,7 +201,7 @@ def _capacity_extra_trips(
         for group in sorted(impacted_groups, key=lambda item: (item.arrival_time_min, item.demand_id)):
             earliest = overloaded_trip.departure_min + route.min_headway_min
             latest = min(
-                overloaded_trip.departure_min + scenario.evaluation_horizon_min,
+                horizon_end,
                 group.arrival_time_min + group.max_wait_min - offset,
             )
             for departure in range(earliest, latest + 1):
@@ -303,131 +230,6 @@ def _capacity_extra_trips(
         route_departures.append(departure_choice)
 
     return extras
-
-
-def _assign_with_extras(
-    network: Network,
-    scenario: Scenario,
-    base_assignments: list[TripAssignment],
-    proposed_extras: list[TripAssignment],
-    demand: Optional[list[PassengerDemand]],
-    weights: dict[str, float],
-) -> tuple[list[TripAssignment], list[TripAssignment]]:
-    if not proposed_extras:
-        return base_assignments, []
-
-    routes = network.routes_by_id
-    vehicles = network.vehicles_by_id
-    unavailable = set(scenario.unavailable_vehicle_ids)
-    road_distances = road_distance_matrix(network)
-    assigned_by_vehicle: dict[str, list[TripAssignment]] = {vehicle_id: [] for vehicle_id in vehicles}
-    departures_by_route: dict[str, list[float]] = {}
-    for assignment in base_assignments:
-        route = routes.get(assignment.route_id)
-        vehicle = vehicles.get(assignment.vehicle_id)
-        if route is None or vehicle is None:
-            continue
-        assigned_by_vehicle[vehicle.vehicle_id].append(assignment)
-        departures_by_route.setdefault(route.route_id, []).append(float(assignment.departure_min))
-
-    output_extras: list[TripAssignment] = []
-    for assignment in sorted(proposed_extras, key=lambda item: (item.departure_min, item.trip_id)):
-        route = routes.get(assignment.route_id)
-        if route is None or not route.stop_ids:
-            continue
-        departure = float(assignment.departure_min)
-        end = departure + _duration_min(route, scenario)
-        route_departures = departures_by_route.setdefault(route.route_id, [])
-        if any(abs(departure - existing) < route.min_headway_min for existing in route_departures):
-            continue
-        estimated_load = 0
-        if demand:
-            stop_indexes = {stop_id: index for index, stop_id in enumerate(route.stop_ids)}
-            multiplier = scenario.travel_time_multipliers.get(route.route_id, 1.0)
-            segment_loads = [0] * max(0, len(route.stop_ids) - 1)
-            for group in demand:
-                origin = stop_indexes.get(group.origin_stop_id)
-                destination = stop_indexes.get(group.destination_stop_id)
-                if origin is None or destination is None or origin >= destination:
-                    continue
-                offset = 0
-                for segment_time in route.segment_travel_min[:origin]:
-                    duration = int(round(segment_time * multiplier))
-                    if segment_time > 0 and duration < 1:
-                        duration = 1
-                    offset += duration
-                board_time = assignment.departure_min + offset
-                if not (group.arrival_time_min <= board_time <= group.arrival_time_min + group.max_wait_min):
-                    continue
-                passenger_count = int(round(
-                    group.passenger_count
-                    * scenario.demand_multipliers.get(group.origin_stop_id, 1.0)
-                ))
-                for segment in range(origin, destination):
-                    segment_loads[segment] += passenger_count
-            estimated_load = max(segment_loads, default=0)
-
-        candidates: list[tuple[float, str]] = []
-        for vehicle_id, vehicle in vehicles.items():
-            if vehicle_id in unavailable or vehicle.vehicle_type not in route.allowed_vehicle_types:
-                continue
-            if departure < vehicle.available_from_min or end > vehicle.available_until_min:
-                continue
-            prior_assignments = [
-                item for item in assigned_by_vehicle[vehicle_id]
-                if item.departure_min < assignment.departure_min
-            ]
-            if not prior_assignments and vehicle.initial_stop_id != route.stop_ids[0]:
-                continue
-
-            conflicts = False
-            for other in assigned_by_vehicle[vehicle_id]:
-                other_route = routes.get(other.route_id)
-                if other_route is None:
-                    continue
-                other_start = float(other.departure_min)
-                other_end = other_start + _duration_min(other_route, scenario)
-                if departure >= other_start:
-                    conflicts = departure < other_end + vehicle.turnaround_min
-                else:
-                    conflicts = end + vehicle.turnaround_min > other_start
-                if conflicts:
-                    break
-            if conflicts:
-                continue
-
-            reposition_km = 0.0
-            if prior_assignments:
-                previous = max(prior_assignments, key=lambda item: item.departure_min)
-                previous_route = routes.get(previous.route_id)
-                if previous_route and previous_route.stop_ids:
-                    reposition_km = road_distances.get(
-                        (previous_route.stop_ids[-1], route.stop_ids[0]), 0.0
-                    )
-            trip_km = sum(route.segment_distance_km)
-            score = (
-                weights["operating_cost"] * (trip_km + reposition_km) * vehicle.cost_per_km
-                + weights["vehicle_km"] * (trip_km + reposition_km)
-                + weights["deadhead_km"] * reposition_km
-                + weights["vehicle_changes"] * (vehicle_id != assignment.vehicle_id)
-                + max(0, estimated_load - vehicle.capacity) * weights["unserved_passengers"]
-            )
-            candidates.append((score, vehicle_id))
-
-        if not candidates:
-            continue
-        _score, chosen = min(candidates, key=lambda item: (item[0], item[1]))
-        assigned = TripAssignment(
-            trip_id=assignment.trip_id,
-            route_id=assignment.route_id,
-            vehicle_id=chosen,
-            departure_min=assignment.departure_min,
-        )
-        assigned_by_vehicle[chosen].append(assigned)
-        route_departures.append(departure)
-        output_extras.append(assigned)
-
-    return base_assignments, output_extras
 
 
 def _resolve_departures(network: Network, scenario: Scenario) -> dict[str, float]:
@@ -459,56 +261,82 @@ def _resolve_departures(network: Network, scenario: Scenario) -> dict[str, float
     return departure
 
 
-def _extra_dispatches(network: Network, scenario: Scenario,
-                      prediction: Optional[PredictionOutput],
-                      busy: dict[str, list[tuple[float, float]]],
-                      departures: dict[str, list[float]],
-                      scheduled: dict[str, list[float]]) -> list[TripAssignment]:
-    """Add dispatches for stops the prediction engine flags as HIGH crowding risk.
-
-    An extra trip is only added when it can slot into the route's service
-    headway; otherwise the scheduled service would be broken.
-    """
-    if prediction is None:
-        return []
-    unavailable = set(scenario.unavailable_vehicle_ids)
-    vehicles = network.vehicles_by_id
+def _ranked_extras(
+    network: Network, scenario: Scenario, base: Plan,
+    demand: list[PassengerDemand] | None, prediction: PredictionOutput | None,
+) -> list[TripAssignment]:
     routes = network.routes_by_id
-    extra: list[TripAssignment] = []
-    high = sorted(
-        (f for f in prediction.stop_forecasts if f.crowding_risk == "HIGH"),
-        key=lambda f: -f.capacity_shortfall,
-    )
-    for f in high:
-        route = _route_serving_stop(routes, f.stop_id)
-        if route is None:
-            continue
-        dep = float(f.time_bucket_min)
-        known = departures.get(route.route_id, []) + scheduled.get(route.route_id, [])
-        if not _headway_ok(route, known, dep):
-            continue
-        duration = _duration_min(route, scenario)
-        for vid, v in vehicles.items():
-            if vid in unavailable or v.vehicle_type not in route.allowed_vehicle_types:
+    proposals = _demand_extra_trips(network, scenario, base.assignments, demand)
+    if not demand and prediction:
+        for forecast in prediction.stop_forecasts:
+            if forecast.crowding_risk != "HIGH":
                 continue
-            if _can_assign(vid, dep, dep + duration, vehicles, busy):
-                extra.append(TripAssignment(
-                    trip_id=f"X_{f.stop_id}",
-                    route_id=route.route_id,
-                    vehicle_id=vid,
-                    departure_min=int(dep),
+            route = next((r for r in sorted(network.routes, key=lambda r: r.route_id)
+                          if forecast.stop_id in r.stop_ids), None)
+            if route:
+                proposals.append(TripAssignment(
+                    trip_id=f"X_{forecast.stop_id}_{forecast.time_bucket_min}",
+                    route_id=route.route_id, vehicle_id="", departure_min=forecast.time_bucket_min,
                 ))
-                _mark_busy(busy, vid, dep, dep + duration, v.turnaround_min)
-                departures.setdefault(route.route_id, []).append(dep)
+    deadlines = {}
+    for route in network.routes:
+        offsets = {stop: _offset(route, i, scenario) for i, stop in enumerate(route.stop_ids)}
+        scheduled = [t.departure_min for t in base.assignments if t.route_id == route.route_id]
+        windows = []
+        for group in demand or []:
+            origin, destination = group.origin_stop_id, group.destination_stop_id
+            if origin not in offsets or destination not in offsets or offsets[origin] >= offsets[destination]:
+                continue
+            start = group.arrival_time_min - offsets[origin]
+            end = start + group.max_wait_min
+            if not any(start <= departure <= end for departure in scheduled):
+                count = round(group.passenger_count * scenario.demand_multipliers.get(origin, 1))
+                windows.append((start, end, count))
+        deadlines[route.route_id] = windows
+
+    def priority(trip: TripAssignment) -> tuple[float, int, str]:
+        served = sum(count for start, end, count in deadlines[trip.route_id]
+                     if start <= trip.departure_min <= end)
+        km = sum(routes[trip.route_id].segment_distance_km)
+        return -served / max(km, 0.001), trip.departure_min, trip.trip_id
+
+    return sorted(proposals, key=priority)
+
+
+def _issues(network: Network, scenario: Scenario, plan: Plan, demand: list[PassengerDemand] | None) -> int:
+    return validate_plan(network, plan, scenario, demand)["hard_violation_count"]
+
+
+def _repair_windows(
+    network: Network, scenario: Scenario, plan: Plan,
+    demand: list[PassengerDemand] | None, deadline: float,
+) -> Plan:
+    canonical = {trip.trip_id: trip for trip in network.trips}
+    report = validate_plan(network, plan, scenario, demand)
+    overloaded = sorted({item["trip_id"] for item in report["violations"]
+                         if item["code"] == CAPACITY_EXCEEDED})
+    count = report["hard_violation_count"]
+    for trip_id in overloaded:
+        if trip_id not in canonical:
+            continue
+        trip = canonical[trip_id]
+        window = range(trip.departure_window_start_min, trip.departure_window_end_min + 1)
+        for minute in sorted(window, key=lambda time: abs(time - trip.planned_departure_min)):
+            if monotonic() >= deadline:
+                return plan
+            delay = scenario.vehicle_delays_min.get(trip.vehicle_id, 0)
+            if delay and minute < trip.planned_departure_min + delay:
+                continue
+            changes = [
+                item.model_copy(update={"departure_min": minute}) if item.trip_id == trip_id else item
+                for item in plan.assignments
+            ]
+            trial = plan.model_copy(update={"assignments": changes})
+            issues = _issues(network, scenario, trial, demand)
+            if issues < count:
+                plan, count = trial, issues
                 break
-    return extra
-
-
-def _route_serving_stop(routes: dict[str, Route], stop_id: str) -> Optional[Route]:
-    for r in routes.values():
-        if stop_id in r.stop_ids:
-            return r
-    return None
+    return plan
 
 
 def optimize(network: Network, scenario: Scenario,
@@ -516,174 +344,58 @@ def optimize(network: Network, scenario: Scenario,
              time_limit_seconds: Optional[int] = None,
              demand: Optional[list[PassengerDemand]] = None,
              objective_weights: Optional[dict[str, float]] = None) -> Plan:
+    deadline = monotonic() + time_limit_seconds if time_limit_seconds else float("inf")
+    network = apply_closures(network, scenario)
     weights = normalize_objective_weights(objective_weights)
-    unavailable = set(scenario.unavailable_vehicle_ids)
-    vehicles = network.vehicles_by_id
-    routes = network.routes_by_id
-    road_distances = road_distance_matrix(network)
-    departure = _resolve_departures(network, scenario)
-    peak_loads = _peak_trip_loads(network, departure, demand, scenario)
-
-    depot = _depot_vehicles(network)
-    route_used: dict[str, set[str]] = {rid: set() for rid in routes}
-    busy: dict[str, list[tuple[float, float]]] = {vid: [] for vid in vehicles}
-    started: set[str] = set()
-    current_stops = {vehicle_id: vehicle.initial_stop_id for vehicle_id, vehicle in vehicles.items()}
-    departures: dict[str, list[float]] = {rid: [] for rid in routes}
-    scheduled: dict[str, list[float]] = {rid: [] for rid in routes}
-    for trip in network.trips:
-        scheduled[trip.route_id].append(departure[trip.trip_id])
-
-    assignments: list[TripAssignment] = []
-    unassigned: list[str] = []
-
-    trips = sorted(network.trips, key=lambda t: (departure[t.trip_id], t.trip_id))
-    for trip in trips:
-        route = routes[trip.route_id]
-        rid = trip.route_id
-        duration = _duration_min(route, scenario)
-        dep = departure[trip.trip_id]
-        end = dep + duration
-
-        def usable(vid: str) -> bool:
-            v = vehicles[vid]
-            if vid in unavailable or v.vehicle_type not in route.allowed_vehicle_types:
-                return False
-            if not _can_assign(vid, dep, end, vehicles, busy):
-                return False
-                                                                              
-            if vid not in started and route.stop_ids and route.stop_ids[0] != v.initial_stop_id:
-                return False
-            return True
-
-        def rank(vid: str) -> tuple[int, float, int, int, str]:
-            vehicle = vehicles[vid]
-            required_capacity = peak_loads.get(trip.trip_id, 0)
-            capacity_shortfall = max(0, required_capacity - vehicle.capacity)
-            capacity_spare = max(0, vehicle.capacity - required_capacity)
-            reposition_km = road_distances.get((current_stops[vid], route.stop_ids[0]), 0.0)
-            route_km = sum(route.segment_distance_km)
-            weighted_operating_cost = weights["operating_cost"] * (route_km + reposition_km) * vehicle.cost_per_km
-            weighted_distance = (
-                weights["vehicle_km"] * (route_km + reposition_km)
-                + weights["deadhead_km"] * reposition_km
-            )
-            weighted_change = weights["vehicle_changes"] * (vid != trip.vehicle_id)
-            reused_route = 0 if vid in route_used[rid] else 1
-            return (
-                capacity_shortfall,
-                weighted_operating_cost + weighted_distance + weighted_change,
-                reused_route,
-                capacity_spare,
-                vid,
-            )
-
-        chosen = min((vid for vid in vehicles if usable(vid)), key=rank, default=None)
-        if chosen is None:
-            unassigned.append(trip.trip_id)
-            continue
-
-        v = vehicles[chosen]
-        _mark_busy(busy, chosen, dep, end, v.turnaround_min)
-        started.add(chosen)
-        route_used[rid].add(chosen)
-        current_stops[chosen] = route.stop_ids[-1]
-        departures[rid].append(dep)
-        assignments.append(TripAssignment(
-            trip_id=trip.trip_id, route_id=trip.route_id,
-            vehicle_id=chosen, departure_min=int(dep),
-        ))
-
-    status = "OK" if not unassigned else "PARTIAL"
-    candidate_plans = [Plan(
-        plan_type="optimized",
-        assignments=assignments,
-        unassigned_trip_ids=unassigned,
-        solver_status=status,
-    )]
-    if demand:
-        demand_extras = _demand_extra_trips(network, scenario, assignments, demand)
-        # Service-priority candidates are deliberately bounded. This gives the
-        # evaluator choices in the 50–80% service-improvement range without
-        # accepting an unlimited extra-trip expansion.
-        budgets = sorted({
-            max(1, round(len(demand_extras) * fraction))
-            for fraction in (0.5, 0.6, 0.75)
-        }) if demand_extras else []
-        network_trip_ids = {trip.trip_id for trip in network.trips}
-        for budget in budgets:
-            proposed_extras = demand_extras[:budget]
-            candidate_assignments, assigned_demand_extras = _assign_with_extras(
-                network, scenario, assignments, proposed_extras, demand, weights
-            )
-            if not assigned_demand_extras:
-                continue
-            all_candidate_assignments = [*candidate_assignments, *assigned_demand_extras]
-            capacity_extras = _capacity_extra_trips(
-                network, scenario, all_candidate_assignments, demand
-            )
-            _with_capacity, assigned_capacity_extras = _assign_with_extras(
-                network, scenario, all_candidate_assignments, capacity_extras, demand, weights
-            )
-            candidate_plans.append(Plan(
-                plan_type="optimized",
-                assignments=[
-                    item for item in all_candidate_assignments
-                    if item.trip_id in network_trip_ids
-                ],
-                extra_trips=[
-                    item for item in all_candidate_assignments
-                    if item.trip_id not in network_trip_ids
-                ] + assigned_capacity_extras,
-                unassigned_trip_ids=unassigned,
-                solver_status=status,
-            ))
-    elif prediction is not None:
-        extra = _extra_dispatches(network, scenario, prediction, busy, departures, scheduled)
-        if extra:
-            candidate_plans.append(Plan(
-                plan_type="optimized",
-                assignments=assignments,
-                extra_trips=extra,
-                unassigned_trip_ids=unassigned,
-                solver_status=status,
-            ))
-
+    departures = _resolve_departures(network, scenario)
+    loads = _peak_trip_loads(network, departures, demand, scenario)
+    movements = movement_matrix(network, scenario)
     baseline = fallback_plan(network, scenario)
-    baseline_score, baseline_detail = score_plan(
-        network, scenario, baseline, demand, weights
-    )
-    baseline_validation = baseline_detail["validation"]
-    baseline_violation_counts = Counter(item["code"] for item in baseline_validation["violations"])
-    best_plan = baseline
-    best_score = baseline_score
-    for candidate in candidate_plans:
-        candidate_score, candidate_detail = score_plan(
-            network, scenario, candidate, demand, weights
-        )
-        candidate_validation = candidate_detail["validation"]
-        candidate_violation_counts = Counter(
-            item["code"] for item in candidate_validation["violations"]
-        )
-        candidate_is_worse_on_hard_constraints = (
-            baseline_validation["feasible"] and not candidate_validation["feasible"]
-        ) or (
-            not candidate_validation["feasible"]
-            and any(
-                candidate_violation_counts[code] > baseline_violation_counts[code]
-                for code in candidate_violation_counts.keys() | baseline_violation_counts.keys()
-            )
-        )
-        if not candidate_is_worse_on_hard_constraints and candidate_score < best_score - 1e-6:
-            best_plan = candidate
-            best_score = candidate_score
 
-    if best_plan is baseline:
-        return Plan(
-            plan_type="optimized",
-            assignments=baseline.assignments,
-            extra_trips=[],
-            unassigned_trip_ids=baseline.unassigned_trip_ids,
-            solver_status="BASELINE_RETAINED",
-        )
-    return best_plan
+    def assign(extras: list[TripAssignment]) -> Plan:
+        return assign_trips(network, scenario, departures, loads, extras, weights, movements)
+
+    def rank(plan: Plan) -> tuple[bool, int, int, float]:
+        score, detail = score_plan(network, scenario, plan, demand, weights)
+        report = detail["validation"]
+        return (not report["feasible"], report["hard_violation_count"],
+                len(report["unverified_constraints"]), score)
+
+    base = assign([])
+    best = baseline
+    best_rank = rank(best)
+    base_rank = rank(base)
+    if base_rank < best_rank:
+        best, best_rank = base, base_rank
+
+    limit = scenario.max_extra_trips
+    capacity = _capacity_extra_trips(network, scenario, base.assignments, demand)
+    repaired = assign(capacity[:limit])
+    current = repaired if _issues(network, scenario, repaired, demand) < base_rank[1] else base
+    current = _repair_windows(network, scenario, current, demand, deadline)
+    departures.update({trip.trip_id: trip.departure_min for trip in current.assignments})
+    extras = current.extra_trips.copy()
+    current_rank = rank(current)
+    if current_rank < best_rank:
+        best, best_rank = current, current_rank
+
+    if limit != len(extras) and monotonic() < deadline:
+        proposals = _ranked_extras(network, scenario, current, demand, prediction)
+        for trip in proposals:
+            if monotonic() >= deadline or len(extras) == limit:
+                break
+            trial = assign(extras + [trip])
+            if trial.unassigned_trip_ids or len(trial.extra_trips) != len(extras) + 1:
+                continue
+            if _issues(network, scenario, trial, demand) > current_rank[1]:
+                continue
+            extras.append(trip)
+            current = trial
+            current_rank = rank(current)
+            if current_rank < best_rank:
+                best, best_rank = current, current_rank
+    if best_rank[1] and best is not baseline and best.solver_status == "OK":
+        best.solver_status = "INFEASIBLE"
+    if best is baseline:
+        return baseline.model_copy(update={"plan_type": "optimized", "solver_status": "BASELINE_RETAINED"})
+    return best

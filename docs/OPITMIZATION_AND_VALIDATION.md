@@ -10,7 +10,9 @@ RoutePulse uses a deterministic greedy algorithm with weighted candidate scoring
 
 The planner considers vehicle availability, route compatibility, scheduling requirements, passenger demand, capacity, vehicle distance, and operating cost.
 
-If a candidate does not improve the weighted objective while maintaining feasibility, the baseline assignment is retained.
+The planner ranks feasibility first, then hard and unverified finding counts, then weighted cost. A feasible baseline can win. When all candidates fail, the API returns a diagnostic plan and omits its performance comparison. The heuristic does not certify global optimality or prove infeasibility.
+
+The planner tries capacity relief and departure changes within the allowed windows. It orders optional departures by estimated unmet demand per service kilometre with stable tie breaks. Each insertion rebuilds the chronological assignment schedule and checks subsequent trips. A configured extra-trip limit constrains the search. The optional time limit is a cooperative search budget. Final validation and simulation may extend the request duration.
 
 ## 2. Constraint Validation
 
@@ -25,7 +27,11 @@ Validation covers:
 - Passenger capacity when demand data is available.
 - Transfer connections when sufficient connection data is provided.
 
-Only candidates that pass the required feasibility checks proceed to performance simulation.
+Trip IDs must be unique across regular and extra trips. Extras cannot use a scheduled ID. An assignment cannot also appear in the unassigned list.
+
+A bus starts at its configured stop. Each subsequent departure must allow time for the preceding trip, its turnaround and empty travel to the new origin. The engine rounds each segment to the nearest minute with a one-minute minimum for positive durations. It estimates empty travel over the bidirectional route graph, choosing the fastest path and then the shortest distance. Missing paths prevent feasibility.
+
+The solver can simulate diagnostic plans during scoring. The final comparison only includes a candidate that passed independent validation. The baseline can fail validation. Check its findings and skipped trips before interpreting differences.
 
 ## 3. Transportation Simulation
 
@@ -38,6 +44,12 @@ Key metrics include:
 - Capacity violations.
 - Vehicle distance and operating costs, where available.
 - Vehicle breakdown effects.
+
+Both plans use the same window starting at the earliest scheduled departure window or demand arrival. Validation covers the full timetable. The horizon limits simulated events. A passenger is served upon reaching the destination. Wait statistics cover passengers who boarded. Passenger transfers are not simulated, so missed connections are null.
+
+`vehicle_km` and `operating_cost` include completed service segments and empty repositioning to executed trips. The API also exposes service and deadhead distances and costs separately. Departures and arrivals count trips. Skipped trips are excluded from service totals.
+
+`capacity_violations` counts segment findings for unmet eligible demand after later boarding opportunities. `onboard_overloads` counts actual excess onboard loads. Boarding is capped at the available seats. A passenger can remain unserved even when no capacity violation occurs, for example if no service arrives within the wait limit.
 
 ## 4. Baseline Comparison
 

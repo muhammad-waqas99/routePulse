@@ -9,7 +9,7 @@ A data-driven platform for campus shuttle operations, disruption recovery, and p
 [![Python](https://img.shields.io/badge/Python-3.11%2B-3776AB?logo=python&logoColor=white&style=for-the-badge)](https://www.python.org/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-Backend-009688?logo=fastapi&logoColor=white&style=for-the-badge)](https://fastapi.tiangolo.com/)
 [![React](https://img.shields.io/badge/React-19-61DAFB?logo=react&logoColor=20232A&style=for-the-badge)](https://react.dev/)
-[![TypeScript](https://img.shields.io/badge/TypeScript-5-3178C6?logo=typescript&logoColor=white&style=for-the-badge)](https://www.typescriptlang.org/)
+[![TypeScript](https://img.shields.io/badge/TypeScript-6-3178C6?logo=typescript&logoColor=white&style=for-the-badge)](https://www.typescriptlang.org/)
 [![Vite](https://img.shields.io/badge/Vite-Build_Tool-646CFF?logo=vite&logoColor=white&style=for-the-badge)](https://vite.dev/)
 [![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-Styling-06B6D4?logo=tailwindcss&logoColor=white&style=for-the-badge)](https://tailwindcss.com/)
 [![Lucide React](https://img.shields.io/badge/Lucide_React-Icons-F56565?logo=lucide&logoColor=white&style=for-the-badge)](https://lucide.dev/)
@@ -65,7 +65,7 @@ It helps explore transportation planning decisions using a configured campus net
 | Icons | Lucide React |
 | Backend | Python, FastAPI, Uvicorn |
 | Data Validation | Pydantic |
-| Data Processing | NumPy, pandas |
+| Evaluation history | SQLite |
 | Testing | pytest, HTTPX |
 
 ## Architecture
@@ -95,7 +95,7 @@ flowchart TD
 
 The frontend handles dashboard presentation, user interaction, maps, and charts. The FastAPI backend manages network data, scenario processing, plan generation, validation, simulation, and evaluation.
 
-For detailed module organization and API contracts, see [ARCHITECTURE.md](docs/architecture).
+For detailed module organization and API contracts, see [architecture](docs/architecture.md).
 
 ## How It Works
 
@@ -117,7 +117,7 @@ RoutePulse includes a configured campus transportation dataset for repeatable sc
 | Vehicles | 25 |
 | Scheduled trips | 200 |
 | Passenger demand groups | 900 |
-| Disruption scenarios | 5 |
+| Planning scenarios | 9 |
 
 Available scenarios:
 
@@ -126,6 +126,12 @@ Available scenarios:
 - `road_closure`
 - `traffic_delay`
 - `vehicle_failure`
+- `mid_trip_breakdown`
+- `combined_disruption`
+- `event_peak`
+- `limited_service`
+
+See [scenario configuration](docs/SCENARIOS.md) for assumptions, examples and steps to add a scenario. The Recovery Planner appears under Simulation Scenarios in the dashboard. [Planning and validation](docs/OPITMIZATION_AND_VALIDATION.md) explains the feasibility checks, operating costs and limits of the simulation.
 
 The dataset includes network geometry, scheduled services, passenger demand, and supporting simulation fixtures. It provides a consistent basis for exploring transportation planning and disruption recovery.
 
@@ -161,7 +167,6 @@ routepulse/
 │   │   └── types/          # TypeScript types
 │   └── package.json
 ├── docs/
-├── ARCHITECTURE.md
 └── README.md
 ```
 
@@ -239,6 +244,10 @@ npm run dev
 
 Open `http://localhost:5173` in your browser.
 
+### 4. Docker alternative
+
+From the repository root, run `docker compose up --build` with Docker Compose v2. The frontend and API use localhost ports 5173 and 8000. Stop any native servers on those ports first. Compose mounts the root dataset read-only and uses a named volume for evaluation history.
+
 ## API Reference
 
 The backend exposes REST endpoints for network data, scenarios, optimization, validation, simulation, and performance evaluation.
@@ -265,6 +274,8 @@ For request schemas and response formats, visit `/docs` while the backend is run
 | --- | --- | --- |
 | `VITE_API_BASE_URL` | Frontend | Base URL of the backend API |
 | `ROUTEPULSE_CORS_ORIGINS` | Backend | Comma-separated frontend origins permitted by the API |
+| `ROUTEPULSE_DATA_DIR` | Backend | Optional path to the dataset |
+| `ROUTEPULSE_HISTORY_PATH` | Backend | Optional writable SQLite file path |
 
 For deployment, configure the frontend's API URL to point to the deployed backend and configure the backend's CORS origins to include the frontend's exact production origin.
 

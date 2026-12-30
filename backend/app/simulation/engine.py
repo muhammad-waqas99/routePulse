@@ -18,6 +18,7 @@ import hashlib
 from dataclasses import dataclass, field
 from typing import Optional
 
+from app.mobility import apply_closures, movement_matrix
 from app.optimizer.state import BusState, OptimizationState, StopQueue
 from app.schemas.network import Network
 from app.schemas.plan import Plan
@@ -155,25 +156,6 @@ class Simulator:
 _DEFAULT_MAX_EVENTS = 2_000_000
 
 
-def _make_run_id(scenario_id: str, plan: Plan, seed: int, start_min: int, horizon_min: int) -> str:
-    """Deterministic run id for a (plan, scenario, seed, window) tuple."""
-    digest = hashlib.sha1()
-    digest.update(f"{scenario_id}|{seed}|{start_min}|{horizon_min}|{plan.plan_type}".encode())
-    for assignment in sorted(
-        plan.assignments, key=lambda a: (a.departure_min, a.trip_id, a.vehicle_id)
-    ):
-        digest.update(
-            f"{assignment.trip_id}:{assignment.route_id}:{assignment.vehicle_id}:{assignment.departure_min}".encode()
-        )
-    for assignment in sorted(
-        plan.extra_trips, key=lambda a: (a.departure_min, a.trip_id, a.vehicle_id)
-    ):
-        digest.update(
-            f"X{assignment.trip_id}:{assignment.route_id}:{assignment.vehicle_id}:{assignment.departure_min}".encode()
-        )
-    return f"run_{plan.plan_type}_{digest.hexdigest()[:10]}"
-
-
 class DiscreteEventSimulator:
     """Deterministic discrete-event execution of a :class:`Plan`.
 
@@ -197,16 +179,21 @@ class DiscreteEventSimulator:
         segment_multipliers: Optional[dict[tuple[str, int], float]] = None,
         max_events: int = _DEFAULT_MAX_EVENTS,
         run_id: Optional[str] = None,
+        record_events: bool = True,
     ) -> None:
-        self.network = network
+        self.record_events = record_events
         self.plan = plan
         self.scenario = scenario if scenario is not None else Scenario(scenario_id=plan.plan_type)
+        network = apply_closures(network, self.scenario)
+        self.network = network
+        self.movements = movement_matrix(network, self.scenario)
+        self.ready_at: dict[str, float] = {}
         self.demand = list(demand or [])
                                                                                
                                                                                 
         self._demand_supplied = demand is not None
         self.seed = seed
-        self.breakdowns = list(breakdowns or [])
+        self.breakdowns = sorted(set(breakdowns or []) | set(self.scenario.breakdowns_min.items()))
         self.segment_multipliers = segment_multipliers or {}
         self.max_events = max_events
 
@@ -231,17 +218,16 @@ class DiscreteEventSimulator:
         )
         self.start_min = self._resolve_start(start_min)
         self.end_time = self.start_min + self.horizon_min
-        self.run_id = run_id or _make_run_id(
-            self.scenario.scenario_id, plan, seed, self.start_min, self.horizon_min
-        )
+        inputs = (network, plan, self.scenario, demand, seed, self.start_min, self.horizon_min,
+                  sorted(self.breakdowns), sorted(self.segment_multipliers.items()), max_events)
+        self.input_fingerprint = hashlib.sha256(repr(inputs).encode()).hexdigest()
+        self.run_id = run_id or f"run_{plan.plan_type}_{self.input_fingerprint[:24]}"
 
         self.queue = EventQueue()
         self.sim_vehicles: dict[str, SimVehicle] = {}
-        for _trip_id, _route_id, vehicle_id, _dep in self.executable:
-            vehicle = self.vehicles[vehicle_id]
-            self.sim_vehicles.setdefault(
-                vehicle_id,
-                SimVehicle(vehicle=vehicle, current_stop_id=vehicle.initial_stop_id),
+        for vehicle_id, vehicle in self.vehicles.items():
+            self.sim_vehicles[vehicle_id] = SimVehicle(
+                vehicle=vehicle, current_stop_id=vehicle.initial_stop_id
             )
 
         self.waiting: dict[str, list[PassengerGroup]] = {}
@@ -256,16 +242,18 @@ class DiscreteEventSimulator:
 
         self.counters: dict[str, float] = {
             "total_demand": 0,
+            "deadhead_km": 0.0,
+            "deadhead_cost": 0.0,
+            "deadhead_min": 0,
             "vehicle_km": 0.0,
             "operating_cost": 0.0,
             "cost_available": True,
             "vehicle_departures": 0,
             "vehicle_arrivals": 0,
-            "capacity_violations": 0,
+            "onboard_overloads": 0,
             "max_segment_load": 0,
             "breakdown_count": 0,
             "affected_by_breakdowns": 0,
-            "missed_connections": 0,
             "eta_observations": 0,
             "eta_mae_sum": 0.0,
             "skipped_departures": 0,
@@ -283,7 +271,7 @@ class DiscreteEventSimulator:
                 continue
             if assignment.vehicle_id in self.unavailable:
                 continue
-            if assignment.trip_id in seen_trips:
+            if assignment.trip_id in seen_trips or assignment.trip_id not in self.canonical_trips:
                 continue                                                 
             seen_trips.add(assignment.trip_id)
             self.executable.append(
@@ -295,6 +283,9 @@ class DiscreteEventSimulator:
                 )
             )
         for assignment in self.plan.extra_trips:
+            if assignment.trip_id in seen_trips or assignment.trip_id in self.canonical_trips:
+                continue
+            seen_trips.add(assignment.trip_id)
             route = self.routes.get(assignment.route_id)
             vehicle = self.vehicles.get(assignment.vehicle_id)
             if route is None or vehicle is None:
@@ -312,19 +303,9 @@ class DiscreteEventSimulator:
         self.executable.sort(key=lambda item: (item[3], item[0], item[2]))
 
     def _resolve_start(self, start_min: Optional[int]) -> int:
-        candidates: list[int] = [item[3] for item in self.executable]
-        candidates.extend(
-            int(group.arrival_time_min) for group in self.demand
-        )
         if start_min is not None:
             return int(start_min)
-        if not candidates:
-            return 0
-                                                                                
-                                                      
-        if self.executable:
-            return min(item[3] for item in self.executable)
-        return min(candidates)
+        return travel_time.window_start(self.network, self.demand)
 
     def _schedule_initial_events(self) -> None:
         for trip_id, route_id, vehicle_id, departure in self.executable:
@@ -343,9 +324,9 @@ class DiscreteEventSimulator:
             )
 
         for vehicle_id, time_min in self.breakdowns:
-            if self.start_min <= time_min <= self.end_time and vehicle_id in self.sim_vehicles:
+            if time_min <= self.end_time and vehicle_id in self.sim_vehicles:
                 self.queue.schedule(
-                    time_min,
+                    max(self.start_min, time_min),
                     VEHICLE_BREAKDOWN,
                     {"vehicle_id": vehicle_id},
                 )
@@ -419,18 +400,22 @@ class DiscreteEventSimulator:
         if skipped:
             self.notes.append(
                 f"{skipped} departure(s) not executed: vehicle still on a previous "
-                "trip or out of service (see validation report)"
+                "trip, unable to reposition or out of service (see validation report)"
             )
         self.notes.append(
-            "passenger transfers are not modelled; missed_connections is always 0"
+            "Passenger transfers are not modelled. Missed connections are unavailable."
         )
 
+        self.counters["capacity_violations"] = sum(
+            item["code"] == "CAPACITY_EXCEEDED" for item in validation["violations"]
+        )
         metrics, outcomes = metrics_module.summarize(
             self.groups, self.sim_vehicles, self.counters
         )
 
         return SimulationResult(
             run_id=self.run_id,
+            input_fingerprint=self.input_fingerprint,
             scenario_id=self.scenario.scenario_id,
             plan_type=self.plan.plan_type,
             seed=self.seed,
@@ -503,8 +488,10 @@ class DiscreteEventSimulator:
         if self.trip_status.get(trip_id) == "cancelled":
             return
         vehicle = self.sim_vehicles[vehicle_id]
-        if vehicle.status == BROKEN_DOWN:
-            self.counters["skipped_departures"] += 1
+        breakdown = self.scenario.breakdowns_min.get(vehicle_id)
+        if vehicle.status == BROKEN_DOWN or (breakdown is not None and event.time_min >= breakdown):
+            if stop_index == 0:
+                self.counters["skipped_departures"] += 1
             return
         route = self.routes[route_id]
         stops = route.stop_ids
@@ -518,6 +505,19 @@ class DiscreteEventSimulator:
                                                 
                 self.counters["skipped_departures"] += 1
                 return
+            movement = self.movements.get((vehicle.current_stop_id, stops[0]))
+            ready = self.ready_at.get(vehicle_id, vehicle.vehicle.available_from_min)
+            if movement is None or ready + movement.minutes > event.time_min or (
+                vehicle_id not in self.ready_at and vehicle.current_stop_id != stops[0]
+            ):
+                self.counters["skipped_departures"] += 1
+                return
+            if movement.minutes:
+                self.counters["deadhead_km"] += movement.distance
+                self.counters["deadhead_cost"] += movement.distance * vehicle.vehicle.cost_per_km
+                self.counters["deadhead_min"] += movement.minutes
+                self._log(event.time_min, "REPOSITION", trip_id, vehicle_id, stops[0],
+                          detail=f"{vehicle.current_stop_id} to {stops[0]} in {movement.minutes} min")
             vehicle.current_stop_id = stops[0]
         vehicle.status = IN_TRANSIT
         vehicle.trip_id = trip_id
@@ -533,22 +533,24 @@ class DiscreteEventSimulator:
         )
         load = vehicle.load
         if load > vehicle.vehicle.capacity:
-            self.counters["capacity_violations"] += 1
+            self.counters["onboard_overloads"] += 1
         self.counters["max_segment_load"] = max(self.counters["max_segment_load"], load)
-        self.counters["vehicle_departures"] += 1
+        if stop_index == 0:
+            self.counters["vehicle_departures"] += 1
         self.trip_status[trip_id] = "active"
 
         self._log(
             event.time_min, VEHICLE_DEPARTURE, trip_id, vehicle_id,
             stops[stop_index], stop_index, passengers=boarded, load=load,
         )
-        self.vehicle_histories.append(
-            VehicleHistoryEntry(
-                time_min=event.time_min, event="departure", vehicle_id=vehicle_id,
-                trip_id=trip_id, route_id=route_id, stop_id=stops[stop_index],
-                segment_index=stop_index, onboard=boarded, load=load,
+        if self.record_events:
+            self.vehicle_histories.append(
+                VehicleHistoryEntry(
+                    time_min=event.time_min, event="departure", vehicle_id=vehicle_id,
+                    trip_id=trip_id, route_id=route_id, stop_id=stops[stop_index],
+                    segment_index=stop_index, onboard=boarded, load=load,
+                )
             )
-        )
 
         duration = travel_time.segment_duration_min(
             route, stop_index, self.scenario, self.segment_multipliers
@@ -592,20 +594,23 @@ class DiscreteEventSimulator:
         self._pending.pop(vehicle_id, None)
 
         completed = boarding.alight_at_stop(vehicle, stop_id)
-        self.counters["vehicle_arrivals"] += 1
+        if stop_index == len(stops) - 1:
+            self.counters["vehicle_arrivals"] += 1
         self._log(
             event.time_min, VEHICLE_ARRIVAL, trip_id, vehicle_id,
             stop_id, segment_index, passengers=completed, load=vehicle.load,
         )
-        self.vehicle_histories.append(
-            VehicleHistoryEntry(
-                time_min=event.time_min, event="arrival", vehicle_id=vehicle_id,
-                trip_id=trip_id, route_id=route_id, stop_id=stop_id,
-                segment_index=segment_index, onboard=completed, load=vehicle.load,
+        if self.record_events:
+            self.vehicle_histories.append(
+                VehicleHistoryEntry(
+                    time_min=event.time_min, event="arrival", vehicle_id=vehicle_id,
+                    trip_id=trip_id, route_id=route_id, stop_id=stop_id,
+                    segment_index=segment_index, onboard=completed, load=vehicle.load,
+                )
             )
-        )
 
         if stop_index == len(stops) - 1:
+            self.ready_at[vehicle_id] = event.time_min + vehicle.vehicle.turnaround_min
             self.trip_status[trip_id] = "completed"
             vehicle.status = IDLE
             vehicle.trip_id = None
@@ -643,13 +648,14 @@ class DiscreteEventSimulator:
             event.time_min, VEHICLE_BREAKDOWN, vehicle.trip_id, vehicle_id,
             vehicle.current_stop_id, passengers=onboard, load=onboard,
         )
-        self.vehicle_histories.append(
-            VehicleHistoryEntry(
-                time_min=event.time_min, event="breakdown", vehicle_id=vehicle_id,
-                trip_id=vehicle.trip_id, route_id=vehicle.route_id,
-                stop_id=vehicle.current_stop_id, onboard=onboard, load=onboard,
+        if self.record_events:
+            self.vehicle_histories.append(
+                VehicleHistoryEntry(
+                    time_min=event.time_min, event="breakdown", vehicle_id=vehicle_id,
+                    trip_id=vehicle.trip_id, route_id=vehicle.route_id,
+                    stop_id=vehicle.current_stop_id, onboard=onboard, load=onboard,
+                )
             )
-        )
         vehicle.trip_id = None
         vehicle.route_id = None
 
@@ -659,6 +665,8 @@ class DiscreteEventSimulator:
     def _log(self, time_min, event_type, trip_id=None, vehicle_id=None,
              stop_id=None, segment_index=None, passengers=None, load=None,
              detail=None) -> None:
+        if not self.record_events:
+            return
         self.events.append(
             EventLogEntry(
                 time_min=time_min,
@@ -688,10 +696,6 @@ def simulate(
 ) -> SimulationResult:
     """Validate and simulate ``plan``; return a structured, auditable result.
 
-    The canonical :class:`Scenario` schema has no timed-breakdown field, so
-    timed failures are supplied via ``breakdowns`` (``(vehicle_id, time_min)``);
-    whole-scenario vehicle removal uses ``Scenario.unavailable_vehicle_ids``.
-    Segment-level travel-time multipliers use ``segment_multipliers``.
     """
     return DiscreteEventSimulator(
         network=network,

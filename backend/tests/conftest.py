@@ -20,3 +20,8 @@ def sample_route() -> Route:
         segment_travel_min=[5.0, 4.0],
         segment_distance_km=[1.0, 1.0],
     )
+
+
+@pytest.fixture(autouse=True)
+def isolated_history(tmp_path, monkeypatch):
+    monkeypatch.setenv("ROUTEPULSE_HISTORY_PATH", str(tmp_path / "history.sqlite3"))

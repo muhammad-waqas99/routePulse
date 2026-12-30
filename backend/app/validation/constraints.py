@@ -34,6 +34,8 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
+from app.mobility import apply_closures, movement_matrix
+from app.simulation.travel_time import route_duration_min, segment_duration_min
 from app.schemas.network import Network, Route, Vehicle
 from app.schemas.plan import Plan
 from app.schemas.scenario import PassengerDemand, Scenario
@@ -106,23 +108,6 @@ def _sort_key(v: dict) -> tuple:
     )
 
 
-def route_duration_min(route: Route) -> float:
-    """Established route-duration semantics: sum of scheduled segment times.
-
-    Mirrors ``app.optimizer.solve.route_duration_min`` so the validator and the
-    optimizer agree on what "trip length" means without importing the optimizer.
-    """
-    return sum(route.segment_travel_min)
-
-
-def _duration(route: Route, scenario: Optional[Scenario]) -> float:
-    """Route duration adjusted by the scenario's travel-time multiplier."""
-    duration = route_duration_min(route)
-    if scenario is not None:
-        duration *= scenario.travel_time_multipliers.get(route.route_id, 1.0)
-    return duration
-
-
 def _resolve(plan: Plan):
     """Yield (assignment, is_extra) pairs for regular assignments + extras."""
     for assignment in plan.assignments:
@@ -154,16 +139,11 @@ def _check_capacity(
 
     visits: list[tuple[float, str, int, Route, Vehicle]] = []
     for trip_id, (route, vehicle, departure) in trip_specs.items():
-        multiplier = scenario.travel_time_multipliers.get(route.route_id, 1.0)
         elapsed = 0.0
         for stop_index, _stop_id in enumerate(route.stop_ids):
             visits.append((departure + elapsed, trip_id, stop_index, route, vehicle))
             if stop_index < len(route.segment_travel_min):
-                segment_time = route.segment_travel_min[stop_index]
-                duration = int(round(segment_time * multiplier))
-                if segment_time > 0 and duration < 1:
-                    duration = 1
-                elapsed += duration
+                elapsed += segment_duration_min(route, stop_index, scenario)
 
     visits.sort(key=lambda item: (item[0], item[1], item[2]))
     onboard: dict[str, list[tuple[int, int]]] = {trip_id: [] for trip_id in trip_specs}
@@ -288,6 +268,8 @@ def validate_plan(
     if scenario is None:
         scenario = Scenario(scenario_id=plan.plan_type)
 
+    network = apply_closures(network, scenario)
+    movements = movement_matrix(network, scenario)
     routes = network.routes_by_id
     vehicles = network.vehicles_by_id
     canonical = {t.trip_id: t for t in network.trips}
@@ -297,11 +279,24 @@ def validate_plan(
     unverified: list[dict] = []
 
                                                                               
+    if scenario.max_extra_trips is not None and len(plan.extra_trips) > scenario.max_extra_trips:
+        violations.append(_violation("EXTRA_TRIP_LIMIT", limit=scenario.max_extra_trips))
+
     assigned_count: dict[str, int] = {}
     for assignment in plan.assignments:
         assigned_count[assignment.trip_id] = assigned_count.get(assignment.trip_id, 0) + 1
 
-    for trip_id, count in sorted(assigned_count.items()):
+    all_counts = assigned_count.copy()
+    for extra in plan.extra_trips:
+        if extra.trip_id in canonical:
+            violations.append(_violation("RESERVED_TRIP_ID", trip_id=extra.trip_id))
+        all_counts[extra.trip_id] = all_counts.get(extra.trip_id, 0) + 1
+
+    for trip_id in sorted(set(plan.unassigned_trip_ids)):
+        if trip_id in all_counts or trip_id not in canonical:
+            violations.append(_violation("INVALID_UNASSIGNED_TRIP", trip_id=trip_id))
+
+    for trip_id, count in sorted(all_counts.items()):
         if count > 1:
             violations.append(_violation(
                 DUPLICATE_ASSIGNMENT, trip_id=trip_id, assignment_count=count,
@@ -373,9 +368,16 @@ def validate_plan(
                 vehicle_id=vehicle.vehicle_id,
             ))
 
-        duration = _duration(route, scenario)
+        duration = route_duration_min(route, scenario)
         departure = float(assignment.departure_min)
         end = departure + duration
+
+        breakdown = scenario.breakdowns_min.get(vehicle.vehicle_id)
+        if breakdown is not None and end > breakdown:
+            violations.append(_violation(
+                "VEHICLE_BREAKDOWN", trip_id=assignment.trip_id,
+                vehicle_id=vehicle.vehicle_id, breakdown_min=breakdown,
+            ))
 
         if departure < vehicle.available_from_min or end > vehicle.available_until_min:
             violations.append(_violation(
@@ -448,6 +450,20 @@ def validate_plan(
                 ))
 
                                                                              
+            origin = trip_info[previous[2]][0].stop_ids[-1]
+            destination = trip_info[current[2]][0].stop_ids[0]
+            movement = movements.get((origin, destination))
+            if movement is None:
+                unverified.append(_unverified("UNKNOWN_REPOSITIONING", f"{origin} to {destination}"))
+            elif previous[1] + vehicle.turnaround_min <= current[0] < previous[1] + vehicle.turnaround_min + movement.minutes:
+                violations.append(_violation(
+                    "INSUFFICIENT_REPOSITIONING", vehicle_id=vehicle_id,
+                    trip_id=current[2], previous_trip_id=previous[2],
+                    origin_stop_id=origin, destination_stop_id=destination,
+                    required_min=movement.minutes,
+                    available_min=current[0] - previous[1] - vehicle.turnaround_min,
+                ))
+
     departures_by_route: dict[str, list[tuple[float, str]]] = {}
     for trip_id, (departure, _end) in trip_times.items():
         route, _vehicle = trip_info[trip_id]

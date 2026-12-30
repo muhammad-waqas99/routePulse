@@ -2,7 +2,7 @@
 
 This document describes the architecture of RoutePulse, including its frontend, backend services, data flow, API contracts, and deployment configuration.
 
-For the project overview and setup instructions, see [README.md](README.md). For vehicle assignment and constraint validation details, see [docs/OPTIMIZATION_AND_VALIDATION.md](docs/OPTIMIZATION_AND_VALIDATION.md).
+For the project overview and setup instructions, see [README.md](../README.md). For vehicle assignment and constraint validation details, see [planning and validation](OPITMIZATION_AND_VALIDATION.md).
 
 ## 1. System Architecture
 
@@ -41,7 +41,7 @@ flowchart TB
         Validator["Plan Validator"]
         Simulator["Transportation Simulator"]
         Evaluation["Performance Evaluation"]
-        Stores[("In-Memory Result Stores")]
+        Stores[("SQLite history")]
 
         API --> Data
         API --> Optimizer
@@ -155,7 +155,9 @@ The simulation engine models passenger arrivals, boarding, vehicle movement, wai
 
 The evaluation module compares baseline and candidate outcomes using available metrics, such as waiting time, passenger service, capacity violations, distance, and operating cost.
 
-Evaluation summaries and simulation runs are kept in process-local in-memory stores for retrieval during the running backend process.
+SQLite keeps the latest 30 evaluations and 100 simulation runs. The default local database is `backend/routepulse.sqlite3`. Set `ROUTEPULSE_HISTORY_PATH` to a writable file for workers sharing one filesystem. Summary queries exclude event payloads. Each API run has a unique ID and a separate fingerprint of the simulation inputs.
+
+Serverless instances use temporary storage. History can disappear after a cold start and is local to each instance. Use a backend with a persistent shared volume for durable history.
 
 The prediction package provides additional demand, ETA, and risk utilities. The core dashboard workflow is based on the registered API endpoints and configured dataset.
 
@@ -201,8 +203,6 @@ routepulse/
 │   │   └── main.tsx
 │   └── package.json
 ├── docs/
-├── ARCHITECTURE.md
-├── INTEGRATION.md
 ├── README.md
 └── docker-compose.yml
 ```
@@ -333,7 +333,7 @@ When deploying with `backend/` as the Vercel Root Directory:
 
 1. Ensure `backend/api/index.py` is included.
 2. Include the complete runtime dataset under `backend/data/`.
-3. Set `ROUTEPULSE_DATA_DIR=/var/task/data`.
+3. Use automatic dataset discovery or set `ROUTEPULSE_DATA_DIR` to the deployed dataset path.
 4. Configure `ROUTEPULSE_CORS_ORIGINS` with the deployed frontend origin.
 5. Set the frontend's `VITE_API_BASE_URL` to the backend's stable production domain.
 6. Redeploy after changing environment variables.
@@ -344,7 +344,7 @@ Use `/health` to check the deployed backend.
 
 Backend dependencies and development tooling are defined in `backend/pyproject.toml`. Frontend dependencies and scripts are defined in `frontend/package.json`.
 
-The root `docker-compose.yml` provides a local setup for running the frontend and backend services together. See [README.md](README.md) for installation and startup commands.
+The root `docker-compose.yml` provides a local setup for running the frontend and backend services together. See [README.md](../README.md) for installation and startup commands.
 
 ---
 

@@ -1,0 +1,11 @@
+{
+  "scenario_id": "limited_service",
+  "seed": 42,
+  "evaluation_horizon_min": 780,
+  "demand_multipliers": {},
+  "travel_time_multipliers": {},
+  "unavailable_vehicle_ids": [],
+  "vehicle_delays_min": {},
+  "max_extra_trips": 0,
+  "description": "Reassign buses within the original timetable without adding trips."
+}

@@ -1,0 +1,13 @@
+{
+  "scenario_id": "mid_trip_breakdown",
+  "seed": 42,
+  "evaluation_horizon_min": 780,
+  "demand_multipliers": {},
+  "travel_time_multipliers": {},
+  "unavailable_vehicle_ids": [],
+  "vehicle_delays_min": {},
+  "breakdowns_min": {
+    "BUS02": 463
+  },
+  "description": "BUS02 breaks down at 07:43 during its scheduled trip. The plan assumes advance warning."
+}

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import heapq
 import math
 
 from app.schemas.network import Network
@@ -47,79 +46,6 @@ def normalize_objective_weights(weights: dict[str, float] | None = None) -> dict
     return normalized
 
 
-def road_distance_matrix(network: Network) -> dict[tuple[str, str], float]:
-    adjacency: dict[str, list[tuple[str, float]]] = {}
-    for route in network.routes:
-        for index, (origin, destination) in enumerate(zip(route.stop_ids, route.stop_ids[1:])):
-            if index >= len(route.segment_distance_km):
-                continue
-            distance = float(route.segment_distance_km[index])
-            adjacency.setdefault(origin, []).append((destination, distance))
-            adjacency.setdefault(destination, []).append((origin, distance))
-
-    matrix: dict[tuple[str, str], float] = {}
-    for source in adjacency:
-        distances = {source: 0.0}
-        pending = [(0.0, source)]
-        while pending:
-            distance, current = heapq.heappop(pending)
-            if distance != distances.get(current):
-                continue
-            for neighbor, edge_distance in adjacency.get(current, []):
-                candidate = distance + edge_distance
-                if candidate < distances.get(neighbor, math.inf):
-                    distances[neighbor] = candidate
-                    heapq.heappush(pending, (candidate, neighbor))
-        matrix.update({(source, destination): distance for destination, distance in distances.items()})
-    return matrix
-
-
-def plan_deadhead_distance_km(network: Network, plan: Plan) -> float:
-    routes = network.routes_by_id
-    vehicles = network.vehicles_by_id
-    distances = road_distance_matrix(network)
-    assignments = sorted(
-        [*plan.assignments, *plan.extra_trips],
-        key=lambda assignment: (assignment.departure_min, assignment.trip_id),
-    )
-    current_stop = {vehicle_id: vehicle.initial_stop_id for vehicle_id, vehicle in vehicles.items()}
-    total = 0.0
-    for assignment in assignments:
-        route = routes.get(assignment.route_id)
-        vehicle = vehicles.get(assignment.vehicle_id)
-        if route is None or vehicle is None or not route.stop_ids:
-            continue
-        origin = current_stop.get(vehicle.vehicle_id, vehicle.initial_stop_id)
-        reposition = distances.get((origin, route.stop_ids[0]))
-        if reposition is not None:
-            total += reposition
-        current_stop[vehicle.vehicle_id] = route.stop_ids[-1]
-    return total
-
-
-def plan_deadhead_cost(network: Network, plan: Plan) -> float:
-    routes = network.routes_by_id
-    vehicles = network.vehicles_by_id
-    distances = road_distance_matrix(network)
-    assignments = sorted(
-        [*plan.assignments, *plan.extra_trips],
-        key=lambda assignment: (assignment.departure_min, assignment.trip_id),
-    )
-    current_stop = {vehicle_id: vehicle.initial_stop_id for vehicle_id, vehicle in vehicles.items()}
-    total = 0.0
-    for assignment in assignments:
-        route = routes.get(assignment.route_id)
-        vehicle = vehicles.get(assignment.vehicle_id)
-        if route is None or vehicle is None or not route.stop_ids:
-            continue
-        origin = current_stop.get(vehicle.vehicle_id, vehicle.initial_stop_id)
-        reposition = distances.get((origin, route.stop_ids[0]))
-        if reposition is not None:
-            total += reposition * vehicle.cost_per_km
-        current_stop[vehicle.vehicle_id] = route.stop_ids[-1]
-    return total
-
-
 def score_plan(
     network: Network,
     scenario: Scenario,
@@ -127,11 +53,10 @@ def score_plan(
     demand: list[PassengerDemand] | None,
     weights: dict[str, float],
 ) -> tuple[float, dict]:
-    from app.simulation.engine import simulate
-    from app.validation.constraints import validate_plan
+    from app.simulation.engine import DiscreteEventSimulator
 
-    validation = validate_plan(network, plan, scenario, demand=demand)
-    result = simulate(network, plan, scenario, demand=demand)
+    result = DiscreteEventSimulator(network, plan, scenario, demand=demand, record_events=False).run()
+    validation = result.validation.model_dump()
     metrics = result.metrics
     assigned_ids = {assignment.trip_id for assignment in plan.assignments}
     expected_ids = {trip.trip_id for trip in network.trips}
@@ -145,14 +70,11 @@ def score_plan(
         and assignment.vehicle_id != canonical[assignment.trip_id].vehicle_id
     )
 
-    deadhead_km = plan_deadhead_distance_km(network, plan)
-    deadhead_cost = plan_deadhead_cost(network, plan)
-
     passenger_wait = metrics.avg_wait_min * metrics.served_passengers
     score = (
-        weights["operating_cost"] * (metrics.operating_cost + deadhead_cost)
-        + weights["vehicle_km"] * (metrics.vehicle_km + deadhead_km)
-        + weights["deadhead_km"] * deadhead_km
+        weights["operating_cost"] * metrics.operating_cost
+        + weights["vehicle_km"] * metrics.vehicle_km
+        + weights["deadhead_km"] * metrics.deadhead_km
         + weights["vehicle_changes"] * vehicle_changes
         + weights["unassigned_services"] * unassigned_count
         + weights["passenger_wait"] * passenger_wait
@@ -163,7 +85,7 @@ def score_plan(
     return score, {
         "validation": validation,
         "metrics": metrics.model_dump(),
-        "deadhead_distance_km": deadhead_km,
+        "deadhead_distance_km": metrics.deadhead_km,
         "vehicle_changes": vehicle_changes,
         "unassigned_services": unassigned_count,
     }

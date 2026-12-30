@@ -3,10 +3,14 @@
   "seed": 42,
   "evaluation_horizon_min": 780,
   "demand_multipliers": {},
-  "travel_time_multipliers": {
-    "R03": 1.5,
-    "R09": 1.5
-  },
+  "travel_time_multipliers": {},
   "unavailable_vehicle_ids": [],
-  "vehicle_delays_min": {}
+  "vehicle_delays_min": {},
+  "closed_links": [
+    [
+      "S05",
+      "S01"
+    ]
+  ],
+  "description": "The S05 to S01 link is closed in both directions. Service uses a detour via S36."
 }

@@ -78,7 +78,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
     (network_dir / "campus.json").write_text(json.dumps(NETWORK), encoding="utf-8")
     (scenario_dir / "normal.json").write_text(json.dumps(SCENARIO), encoding="utf-8")
 
-    monkeypatch.setattr(validation_api, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(validation_api.deps, "DATA_DIR", tmp_path)
     return TestClient(create_app())
 
 

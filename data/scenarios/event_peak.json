@@ -1,0 +1,14 @@
+{
+  "scenario_id": "event_peak",
+  "seed": 42,
+  "evaluation_horizon_min": 780,
+  "demand_multipliers": {
+    "S02": 1.5,
+    "S03": 1.5,
+    "S30": 1.4
+  },
+  "travel_time_multipliers": {},
+  "unavailable_vehicle_ids": [],
+  "vehicle_delays_min": {},
+  "description": "Higher demand near S02, S03 and S30 during a campus event."
+}

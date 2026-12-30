@@ -6,8 +6,11 @@ def create_app():
 
     from fastapi import FastAPI
     from fastapi.middleware.cors import CORSMiddleware
+    from fastapi.middleware.gzip import GZipMiddleware
 
     app = FastAPI(title="RoutePulse API", version="0.1.0")
+
+    app.add_middleware(GZipMiddleware, minimum_size=2048, compresslevel=4)
 
     configured_origins = (
         os.environ.get("ROUTEPULSE_CORS_ORIGINS")

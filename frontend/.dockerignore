@@ -1,0 +1,11 @@
+node_modules
+dist
+.venv
+*.sqlite*
+*.egg-info
+**/__pycache__
+**/*.pdf
+.env*
+*.log
+.codex
+AGENTS.md

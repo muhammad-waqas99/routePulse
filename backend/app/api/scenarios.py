@@ -3,7 +3,7 @@
 """
 from __future__ import annotations
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
 from app.api import deps
@@ -12,9 +12,8 @@ from app.optimizer.fallback import fallback_plan
 from app.optimizer.solve import optimize
 from app.schemas.plan import Plan
 from app.schemas.scenario import PassengerDemand, Scenario
-from app.simulation.engine import simulate
+from app.simulation.store import save_run, simulate_run
 from app.simulation.models import SimulationResult
-from app.simulation.store import save_run
 from app.validation.constraints import validate_plan
 
 router = APIRouter(prefix="/api/v1", tags=["scenarios"])
@@ -26,7 +25,7 @@ class RunRequest(BaseModel):
     include_optimized: bool = False
     run_baseline: bool = True
     seed: int = 42
-    evaluation_horizon_min: int | None = None
+    evaluation_horizon_min: int | None = Field(default=None, gt=0)
                                                                           
     plan: Plan | None = None
                                                                                
@@ -37,26 +36,12 @@ class RunRequest(BaseModel):
 class RunResponse(BaseModel):
     """Response for the scenario-run endpoint."""
 
-    run_id: str
+    run_id: str | None
     scenario_id: str
     baseline: SimulationResult | None = None
     optimized: SimulationResult | None = None
     comparison: dict | None = None
     notes: list[str] = Field(default_factory=list)
-
-
-def _load(scenario_id: str):
-    try:
-        network = deps.load_network()
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-    try:
-        scenario = deps.load_scenario(scenario_id)
-    except KeyError as exc:
-        raise HTTPException(
-            status_code=404, detail=f"unknown scenario_id: {scenario_id}"
-        ) from exc
-    return network, scenario
 
 
 @router.get("/scenarios", response_model=list[Scenario])
@@ -73,8 +58,8 @@ def run_scenario(scenario_id: str, request: RunRequest) -> RunResponse:
     when it is infeasible (with ``feasible: false``); the optimized candidate is
     simulated only when its hard constraints pass.
     """
-    network, scenario = _load(scenario_id)
-    demand = request.demand if request.demand is not None else deps.load_demand()
+    network, scenario = deps.planning_inputs(scenario_id, request.evaluation_horizon_min)
+    demand = deps.resolve_demand(network, request.demand)
 
     notes: list[str] = []
     baseline_result: SimulationResult | None = None
@@ -82,7 +67,7 @@ def run_scenario(scenario_id: str, request: RunRequest) -> RunResponse:
 
     baseline_plan = request.plan or fallback_plan(network, scenario)
     if request.run_baseline:
-        baseline_result = simulate(
+        baseline_result = simulate_run(
             network,
             baseline_plan,
             scenario,
@@ -102,7 +87,7 @@ def run_scenario(scenario_id: str, request: RunRequest) -> RunResponse:
             network, candidate_plan, scenario, demand=demand
         )
         if candidate_validation["feasible"]:
-            optimized_result = simulate(
+            optimized_result = simulate_run(
                 network,
                 candidate_plan,
                 scenario,
@@ -126,7 +111,7 @@ def run_scenario(scenario_id: str, request: RunRequest) -> RunResponse:
     run_id = (
         baseline_result.run_id
         if baseline_result is not None
-        else (optimized_result.run_id if optimized_result is not None else f"run_{scenario_id}")
+        else (optimized_result.run_id if optimized_result is not None else None)
     )
     return RunResponse(
         run_id=run_id,

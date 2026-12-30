@@ -1,17 +1,24 @@
 services:
   backend:
     build: ./backend
-    command: uvicorn app.main:app --host 0.0.0.0 --port 8000
     ports:
-      - "8000:8000"
-    env_file:
-      - .env
+      - "127.0.0.1:8000:8000"
+    environment:
+      ROUTEPULSE_CORS_ORIGINS: ${ROUTEPULSE_CORS_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173}
+      ROUTEPULSE_HISTORY_PATH: /history/routepulse.sqlite3
     volumes:
-      - ./data:/app/data
+      - ./data:/app/data:ro
+      - history:/history
 
   frontend:
-    build: ./frontend
+    build:
+      context: ./frontend
+      args:
+        VITE_API_BASE_URL: ${VITE_API_BASE_URL:-http://localhost:8000}
     ports:
-      - "5173:5173"
+      - "127.0.0.1:5173:80"
     depends_on:
       - backend
+
+volumes:
+  history:

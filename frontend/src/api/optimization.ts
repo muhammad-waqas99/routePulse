@@ -89,7 +89,7 @@ export const runOptimization = async (scenarioId: string): Promise<OptimizationR
     status,
     originalTrips: baselineTrips,
     proposedTrips,
-    totalTrips: Math.max(baselineTrips.length, proposedTrips.length),
+    totalTrips: proposedTrips.length,
     unassignedTripIds: data.candidate_plan?.unassigned_trip_ids ?? [],
     constraints,
     hardViolationCount: validation?.hard_violation_count ?? 0,

@@ -3,6 +3,8 @@
 """
 from __future__ import annotations
 
+from datetime import datetime, timezone
+
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
@@ -14,9 +16,8 @@ from app.optimizer.scoring import normalize_objective_weights
 from app.optimizer.solve import optimize
 from app.schemas.plan import Plan
 from app.schemas.scenario import PassengerDemand
-from app.simulation.engine import simulate
+from app.simulation.store import save_run, simulate_run
 from app.simulation.models import SimulationResult
-from app.simulation.store import save_run
 from app.validation.constraints import validate_plan
 
 router = APIRouter(prefix="/api/v1", tags=["evaluation"])
@@ -31,10 +32,11 @@ class EvaluateRequest(BaseModel):
 
     scenario_id: str
     seed: int = 42
-    evaluation_horizon_min: int | None = None
+    evaluation_horizon_min: int | None = Field(default=None, gt=0)
     baseline_plan: Plan | None = None
     candidate_plan: Plan | None = None
     demand: list[PassengerDemand] | None = None
+    max_extra_trips: int | None = Field(default=None, ge=0)
     time_limit_seconds: int | None = Field(default=None, gt=0)
     objective_weights: dict[str, float] | None = None
 
@@ -68,35 +70,13 @@ class EvaluationSummary(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
-def _run_summary(run: dict | None) -> EvaluationRunSummary | None:
-    if run is None:
-        return None
-    return EvaluationRunSummary(
-        run_id=run["run_id"],
-        feasible=run["feasible"],
-        metrics=run["metrics"],
-    )
-
-
 @router.get("/evaluations", response_model=list[EvaluationSummary])
 def list_evaluations_endpoint() -> list[EvaluationSummary]:
-    """List compact evaluation summaries created in this backend process."""
-    summaries = []
-    for item in list_evaluations():
-        summaries.append(EvaluationSummary(
-            evaluation_id=item["evaluation_id"],
-            created_at=item["created_at"],
-            scenario_id=item["scenario_id"],
-            baseline=_run_summary(item.get("baseline")),
-            candidate=_run_summary(item.get("candidate")),
-            notes=item.get("notes", []),
-        ))
-    return summaries
+    return [EvaluationSummary.model_validate(item) for item in list_evaluations()]
 
 
 @router.get("/evaluations/{evaluation_id}", response_model=EvaluateResponse)
 def get_evaluation_endpoint(evaluation_id: str) -> EvaluateResponse:
-    """Retrieve a previously computed evaluation from this process."""
     result = get_evaluation(evaluation_id)
     if result is None:
         raise HTTPException(status_code=404, detail=f"unknown evaluation_id: {evaluation_id}")
@@ -106,22 +86,14 @@ def get_evaluation_endpoint(evaluation_id: str) -> EvaluateResponse:
 @router.post("/evaluate", response_model=EvaluateResponse)
 def evaluate_endpoint(request: EvaluateRequest) -> EvaluateResponse:
     """Simulate both plans against identical inputs and report the difference."""
-    try:
-        network = deps.load_network()
-    except FileNotFoundError as exc:
-        raise HTTPException(status_code=500, detail=str(exc)) from exc
-    try:
-        scenario = deps.load_scenario(request.scenario_id)
-    except KeyError as exc:
-        raise HTTPException(
-            status_code=404, detail=f"unknown scenario_id: {request.scenario_id}"
-        ) from exc
-
-    demand = request.demand if request.demand is not None else deps.load_demand()
+    network, scenario = deps.planning_inputs(
+        request.scenario_id, request.evaluation_horizon_min, request.max_extra_trips,
+    )
+    demand = deps.resolve_demand(network, request.demand)
     notes: list[str] = []
 
     baseline_plan = request.baseline_plan or fallback_plan(network, scenario)
-    baseline_result = simulate(
+    baseline_result = simulate_run(
         network,
         baseline_plan,
         scenario,
@@ -129,7 +101,11 @@ def evaluate_endpoint(request: EvaluateRequest) -> EvaluateResponse:
         seed=request.seed,
         horizon_min=request.evaluation_horizon_min,
     )
-    save_run(baseline_result.model_dump())
+    if not baseline_result.feasible:
+        notes.append(
+            f"Baseline failed validation with {baseline_result.validation.hard_violation_count} "
+            f"hard violations. Skipped departures: {baseline_result.metrics.skipped_trips}."
+        )
 
     candidate_plan = request.candidate_plan
     if candidate_plan is None:
@@ -145,7 +121,7 @@ def evaluate_endpoint(request: EvaluateRequest) -> EvaluateResponse:
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if request.time_limit_seconds is not None:
-            notes.append("The current greedy optimizer does not support a time limit; this value was not applied.")
+            notes.append("The time limit bounds search. Validation and final simulation can take additional time.")
         if candidate_plan.solver_status == "BASELINE_RETAINED":
             notes.append("The candidate did not improve the weighted operating objective; the baseline assignment was retained.")
     candidate_validation = validate_plan(
@@ -154,7 +130,7 @@ def evaluate_endpoint(request: EvaluateRequest) -> EvaluateResponse:
 
     candidate_result: SimulationResult | None = None
     if candidate_validation["feasible"]:
-        candidate_result = simulate(
+        candidate_result = simulate_run(
             network,
             candidate_plan,
             scenario,
@@ -169,12 +145,14 @@ def evaluate_endpoint(request: EvaluateRequest) -> EvaluateResponse:
             f"{candidate_validation['hard_violation_count']} hard violations"
         )
 
+    save_run(baseline_result.model_dump())
     comparison = compare_runs(baseline_result, candidate_result)
     comparison.setdefault("notes", [])
     comparison["notes"].extend(notes)
     comparison["candidate_validation"] = candidate_validation
 
     response = EvaluateResponse(
+        created_at=datetime.now(timezone.utc).isoformat(),
         scenario_id=request.scenario_id,
         baseline=baseline_result,
         candidate=candidate_result,

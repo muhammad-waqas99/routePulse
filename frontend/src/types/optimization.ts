@@ -28,7 +28,13 @@ export interface BackendMetrics {
   eta_mae_min: number | null;
   avg_wait_min: number;
   unserved_passengers: number;
-  missed_connections: number;
+  missed_connections: number | null;
+  onboard_overloads: number;
+  service_km: number;
+  service_cost: number;
+  deadhead_km: number;
+  deadhead_cost: number;
+  skipped_trips: number;
   capacity_violations: number;
   vehicle_km: number;
   served_passengers: number;

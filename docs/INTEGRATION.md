@@ -78,3 +78,10 @@ Configure the following environment variables:
 Set `VITE_API_BASE_URL` in the frontend deployment to the backend's production URL. Set `ROUTEPULSE_CORS_ORIGINS` in the backend environment to include the deployed frontend's origin.
 
 After changing frontend environment variables, rebuild and redeploy the frontend if required by the hosting platform.
+## 6. Planning inputs and history
+
+The scenario list comes from the configured dataset. See [scenario configuration](SCENARIOS.md). The evaluation and optimization endpoints accept a positive `evaluation_horizon_min`, a nonnegative `max_extra_trips` and a positive `time_limit_seconds`. A request can tighten a scenario limit.
+
+When demand is omitted, validation and evaluation load the configured demand file. An explicit empty list represents zero passengers. Missing demand leaves capacity unverified. To validate a custom evaluation, supply the same demand. Connection buffers must be nonnegative.
+
+The evaluation list returns summaries. Fetch a single evaluation for event logs, validation details and plans. Responses support gzip. Local SQLite history retains 30 evaluations and 100 runs. Serverless storage is temporary.

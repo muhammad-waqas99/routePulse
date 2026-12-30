@@ -176,7 +176,7 @@ def test_optimize_endpoint(client: TestClient) -> None:
     assert body["plan"]["plan_type"] == "optimized"
     assert len(body["plan"]["assignments"]) == 1
     assert "feasible" in body
-    assert any("does not support a time limit" in note for note in body["notes"])
+    assert any("time limit bounds search" in note for note in body["notes"])
 
 
 def test_optimize_unknown_scenario_returns_404(client: TestClient) -> None:

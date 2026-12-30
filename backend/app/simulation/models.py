@@ -56,6 +56,7 @@ class SimulationResult(BaseModel):
     """The complete, serialisable output of one simulation run."""
 
     run_id: str
+    input_fingerprint: str
     scenario_id: str
     plan_type: str
     seed: int

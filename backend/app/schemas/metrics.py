@@ -21,9 +21,16 @@ class Metrics(BaseModel):
     eta_mae_min: float | None = None
     avg_wait_min: float = 0.0
     unserved_passengers: int = 0
-    missed_connections: int = 0
+    missed_connections: int | None = None
     capacity_violations: int = 0
     vehicle_km: float = 0.0
+    service_km: float = 0.0
+    service_cost: float = 0.0
+    deadhead_km: float = 0.0
+    deadhead_min: int = 0
+    deadhead_cost: float = 0.0
+    onboard_overloads: int = 0
+    skipped_trips: int = 0
 
                                                                             
     served_passengers: int = 0
