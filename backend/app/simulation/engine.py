@@ -26,6 +26,8 @@ from app.schemas.scenario import PassengerDemand, Scenario
 from app.simulation import boarding, metrics as metrics_module, travel_time
 from app.simulation.events import (
     PASSENGER_ARRIVAL,
+    STAGING_ARRIVAL,
+    STAGING_START,
     VEHICLE_ARRIVAL,
     VEHICLE_BREAKDOWN,
     VEHICLE_DEPARTURE,
@@ -183,6 +185,7 @@ class DiscreteEventSimulator:
     ) -> None:
         self.record_events = record_events
         self.plan = plan
+        self.assignments = {job.trip_id: job for job in plan.assignments + plan.extra_trips}
         self.scenario = scenario if scenario is not None else Scenario(scenario_id=plan.plan_type)
         network = apply_closures(network, self.scenario)
         self.network = network
@@ -245,6 +248,7 @@ class DiscreteEventSimulator:
             "deadhead_km": 0.0,
             "deadhead_cost": 0.0,
             "deadhead_min": 0,
+            "onboard_hold_passenger_min": 0,
             "vehicle_km": 0.0,
             "operating_cost": 0.0,
             "cost_available": True,
@@ -438,6 +442,8 @@ class DiscreteEventSimulator:
             VEHICLE_ARRIVAL: self._on_vehicle_arrival,
             WAITING_DEADLINE: self._on_waiting_deadline,
             VEHICLE_BREAKDOWN: self._on_vehicle_breakdown,
+            STAGING_START: self._start_staging,
+            STAGING_ARRIVAL: self._finish_staging,
         }.get(event.event_type)
         if handler is not None:
             handler(event)
@@ -606,13 +612,26 @@ class DiscreteEventSimulator:
 
         if stop_index == len(stops) - 1:
             self.ready_at[vehicle_id] = event.time_min + vehicle.vehicle.turnaround_min
+            destination = self.assignments[trip_id].stage_to_stop_id
+            if destination is not None:
+                self.queue.schedule(self.ready_at[vehicle_id], STAGING_START, {
+                    "vehicle_id": vehicle_id, "destination": destination,
+                })
             self.trip_status[trip_id] = "completed"
             vehicle.status = IDLE
             vehicle.trip_id = None
             vehicle.route_id = None
         else:
+            hold = self.assignments[trip_id].stop_holds_min.get(stop_id, 0)
+            if hold:
+                cutoff = min((minute for bus, minute in self.breakdowns if bus == vehicle_id),
+                             default=self.end_time)
+                elapsed = max(0, min(hold, min(cutoff, self.end_time) - event.time_min))
+                self.counters["onboard_hold_passenger_min"] += elapsed * vehicle.load
+                self._log(event.time_min, "STOP_HOLD", trip_id, vehicle_id, stop_id,
+                          load=vehicle.load, detail=f"{elapsed} min")
             self.queue.schedule(
-                event.time_min,
+                event.time_min + hold,
                 VEHICLE_DEPARTURE,
                 {
                     "trip_id": trip_id,
@@ -621,6 +640,34 @@ class DiscreteEventSimulator:
                     "stop_index": stop_index,
                 },
             )
+
+    def _start_staging(self, event) -> None:
+        vehicle_id = event.payload["vehicle_id"]
+        vehicle = self.sim_vehicles[vehicle_id]
+        destination = event.payload["destination"]
+        movement = self.movements.get((vehicle.current_stop_id, destination))
+        if vehicle.status != IDLE or not movement or not movement.minutes:
+            return
+        vehicle.status = IN_TRANSIT
+        self._pending[vehicle_id] = self.queue.schedule(
+            event.time_min + movement.minutes, STAGING_ARRIVAL, event.payload
+        )
+        self._log(event.time_min, STAGING_START, vehicle_id=vehicle_id,
+                  stop_id=vehicle.current_stop_id, detail=destination)
+
+    def _finish_staging(self, event) -> None:
+        vehicle_id = event.payload["vehicle_id"]
+        vehicle = self.sim_vehicles[vehicle_id]
+        destination = event.payload["destination"]
+        movement = self.movements[vehicle.current_stop_id, destination]
+        self._pending.pop(vehicle_id, None)
+        self.counters["deadhead_km"] += movement.distance
+        self.counters["deadhead_cost"] += movement.distance * vehicle.vehicle.cost_per_km
+        self.counters["deadhead_min"] += movement.minutes
+        vehicle.current_stop_id = destination
+        self.ready_at[vehicle_id] = event.time_min
+        vehicle.status = IDLE
+        self._log(event.time_min, STAGING_ARRIVAL, vehicle_id=vehicle_id, stop_id=destination)
 
     def _on_vehicle_breakdown(self, event) -> None:
         vehicle_id = event.payload["vehicle_id"]

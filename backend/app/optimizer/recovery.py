@@ -3,6 +3,7 @@ from time import monotonic
 from pydantic import BaseModel, Field
 
 from app.optimizer.cp_sat import AssignmentModel, peak_loads
+from app.optimizer.staging import plan_staging
 from app.optimizer.scoring import normalize_objective_weights
 from app.schemas.metrics import Metrics, ValidationReport
 from app.schemas.network import Network
@@ -41,7 +42,8 @@ def recover(
         job.trip_id for job in jobs
         if job.route_id in routes and job.vehicle_id in failures
         and job.departure_min < failures[job.vehicle_id] <= current_min
-        and job.departure_min + route_duration_min(routes[job.route_id], scenario) > failures[job.vehicle_id]
+        and job.departure_min + route_duration_min(routes[job.route_id], scenario)
+        + sum(job.stop_holds_min.values()) > failures[job.vehicle_id]
     ]
 
     previous = scenario.model_copy(update={"operating_budget": None})
@@ -73,6 +75,7 @@ def recover(
         result.solver_status = f"CP_SAT_{status}"
         if not candidate:
             continue
+        plan_staging(network, disrupted, candidate, current_min)
         after = simulate(network, candidate, disrupted, demand)
         result.validation = after.validation
         if not valid_remaining_service(after.validation.model_dump(), interrupted):

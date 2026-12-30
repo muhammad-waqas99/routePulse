@@ -63,6 +63,7 @@ def summarize(
         deadhead_km=round(counters["deadhead_km"], 3),
         deadhead_cost=round(counters["deadhead_cost"], 2),
         deadhead_min=int(counters["deadhead_min"]),
+        onboard_hold_passenger_min=int(counters.get("onboard_hold_passenger_min", 0)),
         skipped_trips=int(counters["skipped_departures"]),
         onboard_overloads=int(counters["onboard_overloads"]),
         vehicle_km=round(counters["vehicle_km"] + counters["deadhead_km"], 3),

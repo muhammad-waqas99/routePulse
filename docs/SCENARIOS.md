@@ -12,7 +12,9 @@ These scenarios use configured inputs. Their results are simulated estimates. Ru
 | mid_trip_breakdown | BUS02 stops at minute 463, during its first published trip. The planner knows the failure time in advance. |
 | combined_disruption | BUS02 unavailable, R04 and R05 travel times multiplied by 1.15, S14 demand multiplied by 1.3 |
 | event_peak | Demand multiplied by 1.5 at S02 and S03 and by 1.4 at S30 |
-| limited_service | No extra departures allowed. The planner may return capacity findings. |
+| limited_service | No extra departures. The planner can hold buses at intermediate stops for up to ten minutes per trip. |
+
+The `max_trip_hold_min` setting defaults to zero. In `limited_service`, the ten-minute limit applies to the sum of all holds on one trip. The original departure windows, fleet capacities, passenger wait limits and zero extra-trip limit still apply. Set the hold limit to zero to test the original timing restrictions.
 
 ## Add a scenario
 

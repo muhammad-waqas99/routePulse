@@ -5,8 +5,10 @@ from time import monotonic
 from ortools.sat.python import cp_model
 
 from app.mobility import apply_closures, movement_matrix
+from app.optimizer.relief import schedule_relief
 from app.optimizer.scoring import normalize_objective_weights, score_plan
 from app.optimizer.solve import _offset, _ranked_extras, _resolve_departures, optimize
+from app.optimizer.staging import active_staging, plan_staging
 from app.optimizer.timing import optimize_departures
 from app.schemas.network import Network, Vehicle
 from app.schemas.plan import Plan, TripAssignment
@@ -40,6 +42,11 @@ class AssignmentModel:
         self.seed = seed
         self.original = {t.trip_id: t.vehicle_id for t in network.trips}
         self.jobs = sorted(seed.assignments + seed.extra_trips, key=lambda t: (t.departure_min, t.trip_id))
+        self.staged = active_staging(network, scenario, self.jobs, now) if now is not None else {}
+        self.next_departures = {
+            job.vehicle_id: job.departure_min for job in reversed(self.jobs)
+            if now is not None and job.departure_min >= now
+        }
         self.first_jobs = {job.vehicle_id: job.trip_id for job in reversed(self.jobs)}
         self.choices = defaultdict(dict)
         self.active = {}
@@ -54,6 +61,9 @@ class AssignmentModel:
         self.pinned = {job.trip_id: key for key, job in self.fixed.items()}
         self.busy = self.occupied_intervals()
 
+    def duration(self, job: TripAssignment) -> int:
+        return self.durations[job.route_id] + sum(job.stop_holds_min.values())
+
     def fixed_starts(self) -> dict[str, TripAssignment]:
         fixed = {}
         if self.hub and len(self.jobs) > 100:
@@ -67,13 +77,13 @@ class AssignmentModel:
 
     def occupied_intervals(self) -> dict[str, list[tuple[int, int]]]:
         busy = defaultdict(list)
-        if self.fixed and self.now is None:
+        if self.fixed and self.now is None and not any(job.stop_holds_min for job in self.jobs):
             for job in self.jobs:
                 if job.vehicle_id not in self.fixed or job == self.fixed[job.vehicle_id]:
                     continue
                 move = self.movements.get((self.hub, self.routes[job.route_id].stop_ids[0]))
                 if move:
-                    end = job.departure_min + self.durations[job.route_id] + self.vehicles[job.vehicle_id].turnaround_min
+                    end = job.departure_min + self.duration(job) + self.vehicles[job.vehicle_id].turnaround_min
                     busy[job.vehicle_id].append((job.departure_min - move.minutes, end))
         return busy
 
@@ -88,7 +98,7 @@ class AssignmentModel:
     def eligible(self, trip: TripAssignment, vehicle: Vehicle) -> bool:
         route = self.routes[trip.route_id]
         start = trip.departure_min
-        end = start + self.durations[trip.route_id]
+        end = start + self.duration(trip)
         if self.now is not None and start < self.now:
             return vehicle.vehicle_id == trip.vehicle_id
         return (
@@ -99,25 +109,35 @@ class AssignmentModel:
             and vehicle.capacity >= self.loads.get(trip.trip_id, 0)
         )
 
+    def can_start_move(self, job: TripAssignment, vehicle_id: str, minutes: int) -> bool:
+        if self.now is None or not job.departure_min - minutes < self.now <= job.departure_min:
+            return True
+        origin = self.routes[job.route_id].stop_ids[0]
+        return vehicle_id == job.vehicle_id or self.staged.get(vehicle_id) == origin
+
     def can_reposition(self, trip: TripAssignment, vehicle: Vehicle, preferred: str | None) -> bool:
         vehicle_id = vehicle.vehicle_id
+        origin = self.routes[trip.route_id].stop_ids[0]
+        if self.now is not None and vehicle_id in self.staged:
+            next_time = self.next_departures.get(vehicle_id, trip.departure_min)
+            if self.now <= trip.departure_min <= next_time and origin != self.staged[vehicle_id]:
+                return False
         if trip.trip_id in self.pinned:
             return self.pinned[trip.trip_id] == vehicle_id
         if vehicle_id not in self.fixed:
             return True
         first = self.fixed[vehicle_id]
-        origin = self.routes[trip.route_id].stop_ids[0]
         movement = self.movements.get((self.hub, origin))
         if not movement:
             return False
         start = trip.departure_min - movement.minutes
-        if first.departure_min + self.durations[first.route_id] + vehicle.turnaround_min > start:
+        if first.departure_min + self.duration(first) + vehicle.turnaround_min > start:
             return False
         if self.now is not None:
-            return vehicle_id == trip.vehicle_id or start >= self.now
-        if vehicle_id in (preferred, trip.vehicle_id):
+            return self.can_start_move(trip, vehicle_id, movement.minutes)
+        if not trip.vehicle_id or vehicle_id in (preferred, trip.vehicle_id):
             return True
-        finish = trip.departure_min + self.durations[trip.route_id] + vehicle.turnaround_min
+        finish = trip.departure_min + self.duration(trip) + vehicle.turnaround_min
         return not any(start < end and finish > begin for begin, end in self.busy[vehicle_id])
 
     def add_job(self, trip: TripAssignment, optional: bool, locked: bool = False) -> None:
@@ -146,7 +166,7 @@ class AssignmentModel:
     def add_hub_interval(self, trip: TripAssignment, vehicle: Vehicle, selected: cp_model.IntVar):
         origin = self.routes[trip.route_id].stop_ids[0]
         start = trip.departure_min
-        end = start + self.durations[trip.route_id] + vehicle.turnaround_min
+        end = start + self.duration(trip) + vehicle.turnaround_min
         vehicle_id = vehicle.vehicle_id
         if vehicle_id in self.fixed:
             if trip.trip_id not in self.pinned:
@@ -174,13 +194,24 @@ class AssignmentModel:
                 start - movement.minutes, end - start + movement.minutes, later, ""
             ))
             self.add_cost(later, vehicle, movement.distance, True)
-            if self.now is not None and start >= self.now > start - movement.minutes and trip.vehicle_id != vehicle_id:
+            if not self.can_start_move(trip, vehicle_id, movement.minutes):
                 self.model.add(later == 0)
         self.model.add(sum(alternatives) == selected)
 
     def link_jobs(self, vehicle: Vehicle):
         vehicle_id = vehicle.vehicle_id
         jobs = [job for job in self.jobs if vehicle_id in self.choices[job.trip_id]]
+        if vehicle_id in self.staged:
+            next_time = self.next_departures.get(vehicle_id)
+            failed = self.scenario.breakdowns_min.get(vehicle_id)
+            if next_time is None or (failed is not None and failed <= self.now):
+                previous = next(job for job in reversed(jobs) if job.departure_min < self.now)
+                origin = self.routes[previous.route_id].stop_ids[-1]
+                movement = self.movements[origin, self.staged[vehicle_id]]
+                self.costs.append(round(movement.distance * vehicle.cost_per_km * 100000))
+            else:
+                self.model.add(sum(self.choices[job.trip_id][vehicle_id] for job in jobs
+                                   if self.now <= job.departure_min <= next_time) >= 1)
         if not jobs:
             return
         if vehicle_id in self.fixed:
@@ -213,10 +244,10 @@ class AssignmentModel:
             for previous in jobs[:index]:
                 stop = self.routes[previous.route_id].stop_ids[-1]
                 movement = self.movements.get((stop, origin))
-                ready = previous.departure_min + self.durations[previous.route_id] + vehicle.turnaround_min
+                ready = previous.departure_min + self.duration(previous) + vehicle.turnaround_min
                 if not movement or ready + movement.minutes > job.departure_min:
                     continue
-                if self.now is not None and job.departure_min >= self.now > job.departure_min - movement.minutes and job.vehicle_id != vehicle_id:
+                if not self.can_start_move(job, vehicle_id, movement.minutes):
                     continue
                 edge = self.model.new_bool_var("")
                 incoming.append(edge)
@@ -245,7 +276,7 @@ class AssignmentModel:
             active = self.active[job.trip_id]
             extra_vars.append(active)
             self.jobs.append(job)
-            for group in demand:
+            for group_index, group in enumerate(demand):
                 if group.origin_stop_id not in route.stop_ids or group.destination_stop_id not in route.stop_ids:
                     continue
                 index = route.stop_ids.index(group.origin_stop_id)
@@ -255,7 +286,7 @@ class AssignmentModel:
                 end = start + group.max_wait_min
                 if start <= job.departure_min <= end and not any(start <= time <= end for time in times):
                     count = round(group.passenger_count * self.scenario.demand_multipliers.get(group.origin_stop_id, 1))
-                    windows[group.demand_id, count].append(active)
+                    windows[group_index, count].append(active)
         for (_, count), services in windows.items():
             served = self.model.new_bool_var("")
             self.model.add_max_equality(served, services)
@@ -329,20 +360,37 @@ def plan_services(network: Network, scenario: Scenario, demand: list[PassengerDe
         scheduled_only = seed.model_copy(update={"extra_trips": []})
         if validate_plan(network, scheduled_only, seed_scenario, demand)["feasible"]:
             seed = scheduled_only
+    timed = None
     if demand and monotonic() < deadline:
         timed = optimize_departures(network, seed_scenario, seed, demand, weights, deadline)
         if timed and improves_plan(network, seed_scenario, timed, seed, demand, weights):
             seed = timed
-    model = AssignmentModel(network, scenario, seed, weights, peak_loads(network, scenario, seed, demand))
+    candidate = seed
+    loads = peak_loads(network, scenario, seed, demand)
+    if demand and scenario.max_trip_hold_min and monotonic() < deadline:
+        report = validate_plan(network, seed, scenario, demand)
+        overloaded = {item["trip_id"] for item in report["violations"] if item["code"] == "CAPACITY_EXCEEDED"}
+        if overloaded:
+            base = timed or seed
+            base_loads = loads if base is seed else peak_loads(network, scenario, base, demand)
+            relief = schedule_relief(network, scenario, base, demand, overloaded, base_loads, deadline, weights)
+            if relief:
+                candidate, peaks = relief
+                loads = base_loads | peaks
+    model = AssignmentModel(network, scenario, candidate, weights, loads)
     for trip in model.jobs:
         model.add_job(trip, False)
     if demand and limit != len(seed.extra_trips) and monotonic() < deadline:
-        options = _ranked_extras(network, scenario, seed, demand, None)
+        options = _ranked_extras(network, scenario, candidate, demand, None)
         model.add_optional_services(options[:60], demand)
     plan, status = model.solve(deadline - monotonic())
+    if plan:
+        plan_staging(network, scenario, plan)
     if plan and improves_plan(network, scenario, plan, seed, demand, weights):
         return plan
     fallback = f"CP_SAT_{status}_FALLBACK"
     if not validate_plan(network, seed, scenario, demand)["feasible"]:
         fallback = "CP_SAT_NO_VALID_PLAN"
+    elif seed.plan_type == "optimized":
+        plan_staging(network, scenario, seed)
     return seed.model_copy(update={"solver_status": fallback})

@@ -112,3 +112,7 @@ $recovery.after
 The search keeps departure times fixed. Trips that started before `current_min` keep their vehicle. The first attempt keeps healthy assignments. A second attempt can reassign healthy vehicles and drop future extra departures. Required trips remain mandatory. The default search allowance is three seconds. A late failure can leave too little time for another bus to reach the origin.
 
 Use the returned plan only when `future_feasible` is true. The full validation report retains historical breakdowns for interrupted trips. Those passengers are recorded as affected and the service is not replayed on a new bus. Both metric sets use the same disruption history. For a later event send the accepted plan and the returned `breakdowns_min` as `previous_breakdowns_min`. Keep the same demand if it was supplied explicitly.
+
+Preserve `stage_to_stop_id` and `stop_holds_min` when passing a plan between endpoints. A replacement bus can use travel started before the event only when the accepted schedule already sends it to that origin. Recovery preserves completed and in-progress staging moves. An older plan without staging information can still lack a reachable replacement.
+
+For a late breakdown test, generate a new normal plan and send `current_min` equal to 720 with `failed_vehicle_ids` set to `["BUS10"]`. Inspect `reassigned_trip_ids`, `before.skipped_trips` and `after.skipped_trips`.

@@ -50,6 +50,7 @@ It helps explore transportation planning decisions using a configured campus net
 
 - OR-Tools CP-SAT departure scheduling and vehicle assignment with independent validation.
 - Optional full-timetable operating budgets and extra-trip limits through the API.
+- Scenario-controlled intermediate stop holds and advance positioning of replacement buses.
 - Event-driven replanning after bus breakdowns through the [recovery API](docs/INTEGRATION.md#7-breakdown-recovery).
 - Passenger demand and vehicle movement simulation.
 - Scenario-based demand and travel-time adjustments.

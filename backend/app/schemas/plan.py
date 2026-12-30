@@ -6,7 +6,7 @@ simulator, and API.
 """
 from __future__ import annotations
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, PositiveInt
 
 
 class TripAssignment(BaseModel):
@@ -14,6 +14,8 @@ class TripAssignment(BaseModel):
     route_id: str = Field(min_length=1)
     vehicle_id: str
     departure_min: int
+    stop_holds_min: dict[str, PositiveInt] = Field(default_factory=dict)
+    stage_to_stop_id: str | None = None
 
 
 class Plan(BaseModel):

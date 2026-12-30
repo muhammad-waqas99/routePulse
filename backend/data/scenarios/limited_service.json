@@ -7,5 +7,6 @@
   "unavailable_vehicle_ids": [],
   "vehicle_delays_min": {},
   "max_extra_trips": 0,
+  "max_trip_hold_min": 10,
   "description": "Reassign buses within the original timetable without adding trips."
 }

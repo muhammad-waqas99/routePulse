@@ -10,8 +10,9 @@ The planning API defaults to OR-Tools CP-SAT. Set `solver` to `greedy` to run th
 
 1. Build a greedy starting schedule with up to one relief departure.
 2. Search departure windows in whole minutes while preserving vehicle and route order. The model estimates passenger coverage and waiting time. Keep a retimed plan only if independent validation passes and simulated weighted cost improves.
-3. Assign buses to trips and consider up to 60 ranked extra departures. The model enforces compatibility, availability, turnaround, empty travel and the budget. Simulated peak loads guide bus selection. For large networks with a common terminal and over 100 jobs, the search fixes eligible first jobs and limits alternative buses to reduce solve time.
-4. Check full passenger allocation and timetable constraints independently. Compare valid candidates by simulation score. A fallback status identifies a retained starting plan. If validation fails, the API returns findings and omits candidate performance.
+3. If a capacity finding remains and the scenario permits holding, search nearby departures and intermediate boarding times. The model assigns demand groups to their first eligible visit on the affected route, constrains segment loads and reserves time for the largest buses. The assignment model then checks actual vehicle availability.
+4. Assign buses to trips and consider up to 60 ranked extra departures. The model enforces compatibility, availability, turnaround, empty travel and the budget. Simulated peak loads guide bus selection. For large networks with a common terminal and over 100 jobs, the search fixes eligible first jobs and limits alternative buses for scheduled trips to reduce solve time. Extra departures can use vehicles freed by reassigning other trips.
+5. Check full passenger allocation and timetable constraints independently. Compare valid candidates by simulation score. A fallback status identifies a retained starting plan. If validation fails, the API returns findings and omits candidate performance.
 
 `CP_SAT_OPTIMAL` applies only to the assignment model with its chosen departure times and candidate set. It does not certify global optimality of the simulated passenger outcome. `CP_SAT_NO_VALID_PLAN` means the search did not produce a validated schedule.
 
@@ -29,6 +30,10 @@ Validation covers:
 - Departure windows, turnaround, and route headways.
 - Passenger capacity when demand data is available.
 - Transfer connections when sufficient connection data is provided.
+
+On each assignment, `stop_holds_min` maps intermediate stop IDs to positive whole minutes. Passengers alight on arrival and board at the end of the hold. Holding extends the arrival time used for vehicle availability, transfers, turnaround and empty travel. The validator rejects holds at terminals or unknown stops and enforces the per-trip limit.
+
+A bus that can reach its next origin in time to cover an earlier departure can stage there after turnaround. The assignment records this destination as `stage_to_stop_id`. The simulator emits `STAGING_START` and `STAGING_ARRIVAL` and charges the completed movement once. The validator includes the trip to the staging stop in the budget, including after a breakdown removes the next service.
 
 Trip IDs must be unique across regular and extra trips. Extras cannot use a scheduled ID. An assignment cannot also appear in the unassigned list.
 
@@ -51,6 +56,8 @@ Key metrics include:
 Both plans use the same window starting at the earliest scheduled departure window or demand arrival. Validation covers the full timetable. The horizon limits simulated events. A passenger is served upon reaching the destination. Wait statistics cover passengers who boarded. Passenger transfers are not simulated, so missed connections are null.
 
 `vehicle_km` and `operating_cost` include completed service segments and empty repositioning to executed trips. The API also exposes service and deadhead distances and costs separately. Departures and arrivals count trips. Skipped trips are excluded from service totals.
+
+`onboard_hold_passenger_min` measures the combined delay for riders already on board during intermediate holds. For example, five riders held for two minutes incur ten passenger-minutes. The simulator records a `STOP_HOLD` event and stops counting at a breakdown or the evaluation horizon. Average platform wait excludes time on board.
 
 `capacity_violations` counts segment findings for unmet eligible demand after later boarding opportunities. `onboard_overloads` counts actual excess onboard loads. Boarding is capped at the available seats. A passenger can remain unserved even when no capacity violation occurs, for example if no service arrives within the wait limit.
 

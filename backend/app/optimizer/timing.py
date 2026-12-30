@@ -4,10 +4,18 @@ from time import monotonic
 from ortools.sat.python import cp_model
 
 from app.mobility import movement_matrix
-from app.schemas.network import Network
+from app.schemas.network import Network, Trip
 from app.schemas.plan import Plan
 from app.schemas.scenario import PassengerDemand, Scenario
 from app.simulation.travel_time import route_duration_min, segment_duration_min
+
+
+def departure_bounds(trip: Trip, scheduled_min: int, scenario: Scenario) -> tuple[int, int]:
+    lower = trip.departure_window_start_min
+    delay = scenario.vehicle_delays_min.get(trip.vehicle_id, 0)
+    if delay:
+        lower = max(lower, min(scheduled_min, trip.planned_departure_min + delay))
+    return lower, trip.departure_window_end_min
 
 
 def optimize_departures(
@@ -48,10 +56,7 @@ def optimize_departures(
         trip = canonical.get(job.trip_id)
         lower = upper = job.departure_min
         if trip:
-            lower, upper = trip.departure_window_start_min, trip.departure_window_end_min
-            delay = scenario.vehicle_delays_min.get(trip.vehicle_id, 0)
-            if delay:
-                lower = max(lower, min(job.departure_min, trip.planned_departure_min + delay))
+            lower, upper = departure_bounds(trip, job.departure_min, scenario)
         lower = max(lower, vehicle.available_from_min)
         available = min(vehicle.available_until_min, scenario.breakdowns_min.get(job.vehicle_id, vehicle.available_until_min))
         upper = min(upper, available - durations[job.route_id])

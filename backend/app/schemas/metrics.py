@@ -28,6 +28,7 @@ class Metrics(BaseModel):
     service_cost: float = 0.0
     deadhead_km: float = 0.0
     deadhead_min: int = 0
+    onboard_hold_passenger_min: int = 0
     deadhead_cost: float = 0.0
     onboard_overloads: int = 0
     skipped_trips: int = 0
