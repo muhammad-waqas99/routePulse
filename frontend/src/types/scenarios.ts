@@ -9,4 +9,5 @@ export interface Scenario {
   demandMultipliers: Record<string, number>;
   travelTimeMultipliers: Record<string, number>;
   unavailableVehicleIds: string[];
+  closedLinks?: [string, string][];
 }

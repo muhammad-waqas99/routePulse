@@ -111,20 +111,19 @@ export interface BackendSimulationResult {
   notes: string[];
 }
 
+export interface BackendAssignment {
+  trip_id: string;
+  route_id: string;
+  vehicle_id: string;
+  departure_min: number;
+  stop_holds_min?: Record<string, number>;
+  stage_to_stop_id?: string | null;
+}
+
 export interface BackendPlan {
   plan_type: string;
-  assignments: Array<{
-    trip_id: string;
-    route_id: string;
-    vehicle_id: string;
-    departure_min: number;
-  }>;
-  extra_trips: Array<{
-    trip_id: string;
-    route_id: string;
-    vehicle_id: string;
-    departure_min: number;
-  }>;
+  assignments: BackendAssignment[];
+  extra_trips: BackendAssignment[];
   unassigned_trip_ids: string[];
   solver_status: string;
 }

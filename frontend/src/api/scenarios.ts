@@ -40,6 +40,7 @@ export const getScenarios = async (): Promise<Scenario[]> => {
       demandMultipliers: scenario.demand_multipliers,
       travelTimeMultipliers: scenario.travel_time_multipliers,
       unavailableVehicleIds: scenario.unavailable_vehicle_ids,
+      closedLinks: scenario.closed_links,
     };
   });
 };

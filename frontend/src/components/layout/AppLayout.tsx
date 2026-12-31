@@ -140,7 +140,7 @@ export default function AppLayout() {
         </header>
 
         <main className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
-          <div className="mb-6">
+          <div className={activePage === "performance-lab" ? "sr-only" : "mb-6"}>
             <h1 className="text-2xl font-semibold tracking-tight">
               {activeItem?.label ?? "Operations"}
             </h1>
@@ -161,7 +161,7 @@ export default function AppLayout() {
               }
             />
           ) : (
-            <PerformanceLab />
+            <PerformanceLab overview={overview} overviewLoading={overviewLoading} />
           )}
         </main>
       </div>

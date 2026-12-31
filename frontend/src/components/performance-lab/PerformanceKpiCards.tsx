@@ -1,139 +1,53 @@
+import type { PerformanceMetrics, PerformanceMetric } from "../../types/performanceLab";
 
-import {
-  ArrowDownRight,
-  ArrowUpRight,
-  Clock3,
-  CircleDollarSign,
-  Route,
-  ShieldCheck,
-  Users,
-} from "lucide-react";
+const measures = [
+  ["averageWaitingTime", "Average wait"],
+  ["unservedPassengers", "Unserved riders"],
+  ["capacityViolations", "Capacity violations"],
+  ["vehicleDistance", "Distance"],
+  ["operatingCost", "Operating cost"],
+] as const;
 
-import type { PerformanceMetrics } from "../../types/performanceLab";
-
-type PerformanceKpiCardsProps = {
-  metrics: PerformanceMetrics;
-};
-
-type KpiCardProps = {
-  title: string;
-  value: number;
-  baseline: number;
-  unit: string;
-  icon: React.ReactNode;
-  lowerIsBetter: boolean;
-};
-
-function formatMetric(value: number, unit: string) {
-  const number = Number.isInteger(value) ? value.toLocaleString() : value.toLocaleString(undefined, { maximumFractionDigits: 1 });
-  if (unit === "min") return `${value.toFixed(1)} min`;
-  if (unit === "km") return `${value.toFixed(1)} km`;
-  if (unit === "percent") return `${value.toFixed(1)}%`;
-  return unit === "cost units" ? `${number} units` : number;
+function format(value: number, unit: string) {
+  const suffix = unit === "cost units" ? " units" : ["min", "km"].includes(unit) ? " " + unit : "";
+  return value.toLocaleString(undefined, { maximumFractionDigits: 1 }) + suffix;
 }
 
-function KpiCard({
-  title,
-  value,
-  baseline,
-  unit,
-  icon,
-  lowerIsBetter,
-}: KpiCardProps) {
-  const rawChange = baseline === 0 ? null : ((value - baseline) / Math.abs(baseline)) * 100;
-  const improvement = rawChange === null ? null : (lowerIsBetter ? -rawChange : rawChange);
-  const isBetter = improvement !== null && improvement > 0;
-  const isWorse = improvement !== null && improvement < 0;
+function MetricChange({ metric }: { metric: PerformanceMetric }) {
+  const { baseline, optimized, lowerIsBetter, unit } = metric;
+  const change = optimized - baseline;
+  if (!change) return <span className="text-secondary">No change</span>;
+  const better = lowerIsBetter ? change < 0 : change > 0;
+  const percent = baseline ? Math.abs(change / baseline) * 100 : null;
+  const difference = format(Math.abs(change), unit);
+  const rate = percent === null ? "" : " (" + (percent < 0.1 ? "<0.1" : percent.toFixed(1)) + "%)";
 
   return (
-    <article className="min-w-0 rounded-xl border border-border bg-white p-4 sm:p-5">
-      <div className="flex items-start justify-between gap-3">
-        <p className="text-sm font-medium text-secondary">{title}</p>
-
-        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-slate-100 text-secondary">
-          {icon}
-        </span>
-      </div>
-
-      <p className="mt-4 wrap-break-word text-2xl font-semibold tracking-tight text-foreground sm:text-3xl">
-        {formatMetric(value, unit)}
-      </p>
-
-      <p className="mt-2 text-xs text-secondary">
-        Baseline: {formatMetric(baseline, unit)}
-      </p>
-
-      {improvement !== null && (
-        <div
-          className={`mt-3 inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium ${
-            isBetter
-              ? "bg-emerald-50 text-emerald-700"
-              : isWorse
-                ? "bg-amber-50 text-amber-700"
-                : "bg-slate-100 text-slate-600"
-          }`}
-        >
-          {isBetter ? (
-            <ArrowDownRight size={14} />
-          ) : isWorse ? (
-            <ArrowUpRight size={14} />
-          ) : null}
-
-          {improvement === 0
-            ? "No change"
-            : `${Math.abs(improvement).toFixed(1)}% ${isBetter ? "better" : "trade-off"}`}
-        </div>
-      )}
-    </article>
+    <span className={better ? "text-emerald-700" : "text-amber-800"}>
+      {change < 0 ? "−" : "+"}{difference}{rate}
+    </span>
   );
 }
 
-export default function PerformanceKpiCards({
-  metrics,
-}: PerformanceKpiCardsProps) {
-  const cards = [
-    {
-      title: "Average Waiting Time",
-      metric: metrics.averageWaitingTime,
-      icon: <Clock3 size={19} />,
-    },
-    {
-      title: "Unserved Passengers",
-      metric: metrics.unservedPassengers,
-      icon: <Users size={19} />,
-    },
-    {
-      title: "Capacity Violations",
-      metric: metrics.capacityViolations,
-      icon: <ShieldCheck size={19} />,
-    },
-    {
-      title: "Vehicle Distance",
-      metric: metrics.vehicleDistance,
-      icon: <Route size={19} />,
-    },
-    {
-      title: "Operating Cost",
-      metric: metrics.operatingCost,
-      icon: <CircleDollarSign size={19} />,
-    },
-  ].filter((card) => card.metric !== undefined);
-
-  if (!cards.length) return null;
-
+export default function PerformanceKpiCards({ metrics }: { metrics?: PerformanceMetrics }) {
   return (
-    <section className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5">
-      {cards.map(({ title, metric, icon }) => (
-        <KpiCard
-          key={title}
-          title={title}
-          value={metric!.optimized}
-          baseline={metric!.baseline}
-          unit={metric!.unit}
-          icon={icon}
-          lowerIsBetter={metric!.lowerIsBetter}
-        />
-      ))}
+    <section aria-label="Optimized results compared with the baseline" aria-busy={!metrics}
+      className="grid grid-cols-2 overflow-hidden rounded-xl border border-border bg-white tabular-nums md:grid-cols-5">
+      {measures.map(([key, title]) => {
+        const metric = metrics?.[key];
+        return (
+          <div key={key} className="min-w-0 border-border px-3 py-3 max-md:border-b max-md:odd:border-r max-md:last:col-span-2 max-md:last:border-0 md:border-r md:last:border-0 xl:px-4">
+            <h3 className="truncate text-xs font-medium text-secondary" title={title}>{title}</h3>
+            {metrics ? (
+              <>
+                <p className="mt-1 text-lg font-semibold md:max-xl:text-base md:max-xl:leading-7 xl:text-xl">{metric ? format(metric.optimized, metric.unit) : "—"}</p>
+                <p className="mt-1 min-h-4 text-xs text-secondary">{metric ? "Baseline " + format(metric.baseline, metric.unit) : "Unavailable"}</p>
+                <p className="mt-1 min-h-4 text-xs font-medium md:max-xl:min-h-8">{metric && <MetricChange metric={metric} />}</p>
+              </>
+            ) : <div className="mt-1 h-[68px] md:h-[84px] xl:h-[68px] rounded-md bg-surface-secondary" />}
+          </div>
+        );
+      })}
     </section>
   );
 }

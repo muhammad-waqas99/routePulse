@@ -44,6 +44,9 @@ It helps explore transportation planning decisions using a configured campus net
 - Compare baseline and candidate transportation plans.
 - Analyze passenger waiting times, service coverage, capacity violations, distance, and operational cost.
 - Visualize performance metrics and changes using interactive charts.
+- Select a scenario and a saved evaluation by date, or choose **Run analysis** to create a new evaluation.
+- Compare original and updated bus assignments, filter routes and inspect simulated boardings by stop.
+- The map shows scheduled routes on the current network. Dashed gray lines show the baseline and solid blue lines show the updated plan. Trip starts and passenger counts come from the simulation. The map does not track live positions.
 - Review evaluation summaries and detailed results.
 
 ### Planning and Simulation

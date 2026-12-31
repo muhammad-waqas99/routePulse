@@ -1,14 +1,14 @@
-import { Activity, Play } from "lucide-react";
+import { CalendarClock, ChevronDown, LoaderCircle, Play, Waypoints } from "lucide-react";
 import type { PerformanceRun } from "../../types/performanceLab";
-import { scenarioLabel } from "../../lib/presentation";
+import type { Scenario } from "../../types/scenarios";
+import type { Stop } from "../../types/operations";
+import { describeRun, runDate } from "../../lib/analysisLabels";
+import AnalysisSelect from "./AnalysisSelect";
 
-type ScenarioOption = {
-  value: string;
-  label: string;
-};
-
-type PerformanceLabHeaderProps = {
-  scenarios: ScenarioOption[];
+type Props = {
+  scenarios: { value: string; label: string }[];
+  scenario?: Scenario;
+  stops: Stop[];
   runs: PerformanceRun[];
   selectedScenarioId: string;
   selectedRunId: string;
@@ -16,78 +16,54 @@ type PerformanceLabHeaderProps = {
   onRunChange: (runId: string) => void;
   onRunEvaluation: () => void;
   isRunning: boolean;
+  loading: boolean;
 };
 
-function runDate(value: string) {
-  const date = new Date(value);
-  return value && !Number.isNaN(date.getTime()) ? date.toLocaleString() : "Saved run";
-}
-
 export default function PerformanceLabHeader({
-  scenarios,
-  runs,
-  selectedScenarioId,
-  selectedRunId,
-  onScenarioChange,
-  onRunChange,
-  onRunEvaluation,
-  isRunning,
-}: PerformanceLabHeaderProps) {
+  scenarios, scenario, stops, runs, selectedScenarioId, selectedRunId,
+  onScenarioChange, onRunChange, onRunEvaluation, isRunning, loading,
+}: Props) {
+  const disabled = loading || isRunning;
+  const runOptions = runs.map((run, index) => ({
+    value: run.runId,
+    label: runDate(run.createdAt),
+    detail: [index === 0 && "Latest", run.status === "completed" ? "Feasible" : "Needs review"].filter(Boolean).join(" · "),
+  }));
+
   return (
-    <section className="flex min-w-0 flex-col gap-4 rounded-xl border border-border bg-white p-4 sm:p-6 lg:flex-row lg:items-end lg:justify-between">
-      <div className="min-w-0">
-        <div className="flex items-center gap-2 text-sm font-medium text-primary">
-          <Activity size={17} />
-          Simulation Analytics
-        </div>
-
-        <h2 className="mt-2 text-xl font-semibold tracking-tight text-foreground sm:text-2xl">
-          Performance Lab
-        </h2>
-
-      </div>
-
-      <div className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2 lg:w-[min(100%,34rem)]">
-        <label className="min-w-0 text-sm font-medium text-foreground">
-          Scenario
-          <select
-            value={selectedScenarioId}
-            onChange={(event) => onScenarioChange(event.target.value)}
-            className="mt-2 min-h-11 w-full min-w-0 rounded-lg border border-border bg-white px-3 text-sm font-normal outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
-          >
-            {scenarios.map((scenario) => (
-              <option key={scenario.value} value={scenario.value}>
-                {scenario.label}
-              </option>
-            ))}
-          </select>
-        </label>
-
-        <label className="min-w-0 text-sm font-medium text-foreground">
-          Saved run
-          <select
-            value={selectedRunId}
-            onChange={(event) => onRunChange(event.target.value)}
-          className="mt-2 min-h-11 w-full min-w-0 rounded-lg border border-border bg-white px-3 text-sm font-normal outline-none focus:border-primary focus:ring-2 focus:ring-primary/15"
-          >
-            {!runs.length && <option value="">No saved runs</option>}
-            {runs.map((run) => (
-              <option key={run.runId} value={run.runId}>
-                {runDate(run.createdAt)} · {scenarioLabel(run.scenarioName)} · {run.status === "completed" ? "Feasible" : "Infeasible"}
-              </option>
-            ))}
-          </select>
-        </label>
-        <button
-          type="button"
-          onClick={onRunEvaluation}
-          disabled={isRunning}
-          aria-busy={isRunning}
-          className="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-primary px-4 py-2 text-sm font-semibold text-white transition hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/30 disabled:cursor-wait disabled:opacity-60 sm:col-span-2"
-        >
-          <Play size={16} fill="currentColor" />
-          {isRunning ? "Running evaluation…" : "Run optimization and analysis"}
+    <section aria-label="Analysis controls" className="min-w-0 rounded-xl border border-border bg-white p-4 sm:p-5">
+      <div className="grid min-w-0 items-end gap-3 sm:grid-cols-2 md:grid-cols-[1fr_1.1fr_10rem] lg:grid-cols-2 xl:grid-cols-[1fr_1.1fr_10rem]">
+        <AnalysisSelect label="Scenario" icon={<Waypoints size={17} className="text-secondary" />}
+          value={selectedScenarioId} options={loading ? [] : scenarios} onChange={onScenarioChange}
+          disabled={disabled} placeholder="Loading scenarios…" />
+        <AnalysisSelect label="Saved run" icon={<CalendarClock size={17} className="text-secondary" />}
+          value={selectedRunId} options={runOptions} onChange={onRunChange}
+          disabled={disabled} placeholder={loading ? "Loading runs…" : "No saved runs"} />
+        <button type="button" onClick={onRunEvaluation} disabled={disabled} aria-busy={isRunning}
+          className="inline-flex h-11 items-center justify-center gap-2 rounded-lg bg-primary px-4 text-sm font-semibold text-white hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:cursor-wait disabled:opacity-60 sm:col-span-2 md:col-span-1 lg:col-span-2 xl:col-span-1">
+          {isRunning ? <LoaderCircle size={16} className="motion-safe:animate-spin" /> : <Play size={15} fill="currentColor" />}
+          {isRunning ? "Running…" : "Run analysis"}
         </button>
+      </div>
+      <div className="mt-3 flex min-h-5 items-start justify-between gap-3 text-sm text-secondary">
+        <details key={selectedScenarioId} className="group min-w-0">
+          <summary className="flex w-fit cursor-pointer list-none items-center gap-1 font-medium hover:text-primary [&::-webkit-details-marker]:hidden">
+            Scenario details <ChevronDown size={15} aria-hidden className="group-open:rotate-180" />
+          </summary>
+          {scenario && (
+            <div className="mt-2 space-y-1">
+              <p>{describeRun(scenario.description, stops)}</p>
+              {Object.entries(scenario.demandMultipliers).map(([stop, multiplier]) =>
+                <p key={stop}>{describeRun(stop, stops)} · {multiplier}× demand</p>
+              )}
+              {Object.entries(scenario.travelTimeMultipliers).map(([route, multiplier]) =>
+                <p key={route}>{describeRun(route, stops)} · {multiplier}× travel time</p>
+              )}
+              {!!scenario.unavailableVehicleIds.length && <p>Unavailable buses · {scenario.unavailableVehicleIds.map(id => describeRun(id, stops)).join(", ")}</p>}
+            </div>
+          )}
+        </details>
+        {scenario && <span className="shrink-0 tabular-nums">{scenario.evaluationHorizonMin} min</span>}
       </div>
     </section>
   );

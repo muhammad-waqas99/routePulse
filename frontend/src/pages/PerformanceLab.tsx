@@ -1,23 +1,21 @@
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import PerformanceLabHeader from "../components/performance-lab/PerformanceLabHeader";
 import PerformanceKpiCards from "../components/performance-lab/PerformanceKpiCards";
-import PerformanceComparison from "../components/performance-lab/PerformanceComparison";
 import PerformanceCharts from "../components/performance-lab/PerformanceCharts";
 import FleetUtilization from "../components/performance-lab/FleetUtilization";
-import KeyFindings from "../components/performance-lab/KeyFindings";
 import RunHistory from "../components/performance-lab/RunHistory";
 import RunStatus from "../components/performance-lab/RunStatus";
 import PerformanceRunDetail from "../components/performance-lab/PerformanceRunDetail";
 import PerformanceRouteMap from "../components/performance-lab/PerformanceRouteMap";
-import ScenarioDetails from "../components/recovery-planner/ScenarioDetails";
 
 import { getPerformanceLab, getPerformanceRunDetail } from "../api/evaluation";
 import { runOptimization } from "../api/optimization";
 import { getScenarios } from "../api/scenarios";
 import type { PerformanceLabData, PerformanceMetrics } from "../types/performanceLab";
 import type { BackendEvaluationResponse } from "../types/optimization";
+import type { OperationsData } from "../types/operations";
 import type { Scenario } from "../types/scenarios";
 
 function metricPair(baseline: number | undefined, optimized: number | undefined, unit: string) {
@@ -42,7 +40,13 @@ function metricsFromDetail(evaluation: BackendEvaluationResponse | null): Perfor
   return Object.values(metrics).some((metric) => metric !== undefined) ? metrics : undefined;
 }
 
-export default function PerformanceLab() {
+interface Props {
+  overview: OperationsData | null;
+  overviewLoading: boolean;
+}
+
+export default function PerformanceLab({ overview, overviewLoading }: Props) {
+  const controls = useRef<HTMLDivElement>(null);
   const [data, setData] = useState<PerformanceLabData | null>(null);
   const [scenarios, setScenarios] = useState<Scenario[]>([]);
 
@@ -102,8 +106,10 @@ export default function PerformanceLab() {
 
   const scenarioOptions = useMemo(() => {
     const options = scenarios.map((scenario) => ({ value: scenario.id, label: scenario.name }));
-    if (!options.length) {
-      for (const run of runs) if (!options.some((scenario) => scenario.value === run.scenarioId)) options.push({ value: run.scenarioId, label: run.scenarioName });
+    for (const run of runs) {
+      if (!options.some(scenario => scenario.value === run.scenarioId)) {
+        options.push({ value: run.scenarioId, label: run.scenarioName });
+      }
     }
     return options.length ? options : [{ value: "normal", label: "Normal Operations" }];
   }, [runs, scenarios]);
@@ -123,6 +129,8 @@ export default function PerformanceLab() {
   const selectedScenario = scenarios.find((scenario) => scenario.id === selectedScenarioId);
 
   function handleScenarioChange(scenarioId: string) {
+    if (isRunning || scenarioId === selectedScenarioId) return;
+    setRunError(null);
     const firstRun = runs.find((run) => run.scenarioId === scenarioId);
     setSelectedScenarioId(scenarioId);
     setSelectedRunId(firstRun?.runId ?? "");
@@ -132,6 +140,8 @@ export default function PerformanceLab() {
   }
 
   function handleRunChange(runId: string) {
+    if (isRunning || runId === selectedRun?.runId) return;
+    setRunError(null);
     const selected = runs.find((run) => run.runId === runId);
     if (selected) setSelectedScenarioId(selected.scenarioId);
     setSelectedRunId(runId);
@@ -143,23 +153,20 @@ export default function PerformanceLab() {
   async function handleRunEvaluation() {
     const scenarioId = selectedScenarioId || "normal";
     setIsRunning(true);
-    setDetailLoading(true);
     setRunError(null);
     try {
       const result = await runOptimization(scenarioId);
-      setRunDetail(result.backendResult);
-      setSelectedScenarioId(scenarioId);
-      setSelectedRunId(result.runId);
       const refreshed = await getPerformanceLab();
+      const matchingRun = refreshed.runs.find(run => run.runId === result.runId);
+      if (!matchingRun) throw new Error("The new run is not available in saved runs yet.");
       setData(refreshed);
-      const matchingRun = refreshed.runs.find((run) => run.runId === result.runId);
-      if (matchingRun) {
-        setSelectedScenarioId(matchingRun.scenarioId);
-        setSelectedRunId(matchingRun.runId);
-      }
+      setRunDetail(result.backendResult);
+      setDetailError(null);
+      setDetailLoading(false);
+      setSelectedScenarioId(matchingRun.scenarioId);
+      setSelectedRunId(matchingRun.runId);
     } catch (runFailure: unknown) {
       setRunError(runFailure instanceof Error ? runFailure.message : "Could not run the evaluation.");
-      setDetailLoading(false);
     } finally {
       setIsRunning(false);
     }
@@ -197,7 +204,7 @@ export default function PerformanceLab() {
   }, [selectedRunDetail]);
 
   useEffect(() => {
-    if (!selectedRun?.runId || selectedRun.runId === "unknown") return;
+    if (!selectedRun?.runId || selectedRun.runId === "unknown" || selectedRunDetail) return;
     let isMounted = true;
     void getPerformanceRunDetail(selectedRun.runId)
       .then((detail) => { if (isMounted) setRunDetail(detail); })
@@ -206,21 +213,7 @@ export default function PerformanceLab() {
       })
       .finally(() => { if (isMounted) setDetailLoading(false); });
     return () => { isMounted = false; };
-  }, [selectedRun?.runId]);
-
-  if (isLoading) {
-    return (
-      <div
-        className="flex min-h-48 items-center justify-center"
-        role="status"
-        aria-live="polite"
-      >
-        <p className="text-sm text-secondary">
-          Loading evaluation data...
-        </p>
-      </div>
-    );
-  }
+  }, [selectedRun?.runId, selectedRunDetail]);
 
   if (error) {
     return (
@@ -245,9 +238,12 @@ export default function PerformanceLab() {
   }
 
   return (
-    <div className="min-w-0 space-y-6">
+    <div ref={controls} tabIndex={-1} className="min-w-0 scroll-mt-5 space-y-5 outline-none">
       <PerformanceLabHeader
         scenarios={scenarioOptions}
+        scenario={selectedScenario}
+        stops={overview?.stops ?? []}
+        loading={isLoading}
         runs={scenarioRuns}
         selectedScenarioId={selectedScenarioId}
         selectedRunId={selectedRun?.runId ?? ""}
@@ -257,41 +253,37 @@ export default function PerformanceLab() {
         isRunning={isRunning}
       />
 
-      {selectedScenario && <ScenarioDetails scenario={selectedScenario} />}
-
       {runError && <p role="alert" className="rounded-lg border border-danger-border bg-danger-soft p-3 text-sm text-danger">{runError}</p>}
 
-      {!selectedRun ? <RunStatus type="no-run" /> : (
+      {isLoading || (selectedRun && selectedRun.status === "completed") ? (
         <>
-          {selectedRun.status === "infeasible" && <RunStatus type="infeasible" />}
-          {!metrics && !selectedRunDetail && !detailLoading && <RunStatus type="no-metrics" />}
-          {metrics && <>
-          <PerformanceKpiCards metrics={metrics} />
-
-          <PerformanceComparison metrics={metrics} />
-
-          <PerformanceCharts metrics={metrics} evaluation={selectedRunDetail} />
-
-          <PerformanceRouteMap evaluation={selectedRunDetail} />
-
-          <FleetUtilization
-            vehicles={fleetUtilization.length ? fleetUtilization : selectedRun.fleetUtilization ?? []}
+          {metrics || detailLoading ? <PerformanceKpiCards metrics={metrics} /> : <RunStatus type="no-metrics" />}
+          <PerformanceRouteMap
+            evaluation={selectedRunDetail}
+            loading={detailLoading || overviewLoading}
+            data={overview}
+            closedLinks={selectedScenario?.closedLinks}
           />
-
-          <KeyFindings
-            metrics={metrics}
-            keyFinding={selectedRun.keyFinding}
-          />
-          </>}
+          {metrics && <PerformanceCharts metrics={metrics} evaluation={selectedRunDetail} />}
+          <FleetUtilization vehicles={fleetUtilization.length ? fleetUtilization : selectedRun?.fleetUtilization ?? []} />
         </>
-      )}
+      ) : <RunStatus type={selectedRun ? "infeasible" : "no-run"} />}
 
-      {selectedRun && <PerformanceRunDetail evaluation={selectedRunDetail} loading={detailLoading} error={detailError} />}
-      <RunHistory
-        runs={runs}
-        selectedRunId={selectedRun?.runId ?? ""}
-        onSelectRun={handleRunChange}
-      />
+      {selectedRun && (
+        <PerformanceRunDetail evaluation={selectedRunDetail} stops={overview?.stops ?? []} error={detailError} />
+      )}
+      {!isLoading && (
+        <RunHistory
+          runs={runs}
+          disabled={isRunning}
+          selectedRunId={selectedRun?.runId ?? ""}
+          onSelectRun={runId => {
+            handleRunChange(runId);
+            controls.current?.focus({ preventScroll: true });
+            controls.current?.scrollIntoView({ block: "start" });
+          }}
+        />
+      )}
     </div>
   );
 }

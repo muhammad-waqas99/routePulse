@@ -97,7 +97,10 @@ function getRoadConnection(from: string, to: string, routes: Route[], stopsById:
     return stop ? [[stop.latitude, stop.longitude]] : [];
   }
 
-  const graph = buildRoadGraph(routes, stopsById);
+  return traceConnection(from, to, buildRoadGraph(routes, stopsById));
+}
+
+function traceConnection(from: string, to: string, graph: Map<string, RoadEdge[]>, via?: Set<string>): LatLng[] {
   const distances = new Map<string, number>([[from, 0]]);
   const previous = new Map<string, { node: string; points: LatLng[] }>();
   const pending = new Set(graph.keys());
@@ -135,8 +138,40 @@ function getRoadConnection(from: string, to: string, routes: Route[], stopsById:
     if (!step) return [];
     segments.unshift(step.points);
     current = step.node;
+    if (current !== from) via?.add(current);
   }
   return combineGeometry(...segments);
+}
+
+export function getClosurePaths(routes: Route[], stops: Stop[], closedLinks: [string, string][]) {
+  const closed = new Map<string, LatLng[]>();
+  const detours = new Map<string, LatLng[]>();
+  const via = new Map<string, Set<string>>();
+  if (!closedLinks.length) return { closed, detours, via };
+  const stopsById = new Map(stops.map(stop => [stop.id, stop]));
+  const graph = buildRoadGraph(routes, stopsById);
+  const blocked = new Set<string>();
+  for (const [from, to] of closedLinks) {
+    const start = stopsById.get(from);
+    const end = stopsById.get(to);
+    if (start && end) closed.set(`${from} – ${to}`, toLatLng([start, end]));
+    blocked.add(`${from}:${to}`);
+    blocked.add(`${to}:${from}`);
+  }
+  for (const [from, edges] of graph) {
+    graph.set(from, edges.filter(edge => !blocked.has(`${from}:${edge.to}`)));
+  }
+  for (const route of routes) {
+    const links = route.stopIds.slice(1).map((to, index) => ({ from: route.stopIds[index], to }));
+    if (!links.some(({ from, to }) => blocked.has(`${from}:${to}`))) continue;
+    const waypoints = new Set<string>();
+    const segments = links.map(({ from, to }) =>
+      graph.get(from)?.find(edge => edge.to === to)?.points ?? traceConnection(from, to, graph, waypoints)
+    );
+    via.set(route.id, waypoints);
+    detours.set(route.id, segments.every(points => points.length > 1) ? combineGeometry(...segments) : []);
+  }
+  return { closed, detours, via };
 }
 
 async function requestRoadGeometry(stops: Stop[]): Promise<LatLng[]> {
@@ -231,12 +266,12 @@ export function useRoadRouteGeometries(routes: Route[], stops: Stop[]): Record<s
     return () => { active = false; };
   }, [routes, stops, routeKey, stopKey, version]);
 
-  return Object.fromEntries(routes.map((route) => [
+  return useMemo(() => Object.fromEntries(routes.map((route) => [
     route.id,
     resolvedGeometries[route.id]?.version === version
       ? resolvedGeometries[route.id].points
       : fallbackGeometries[route.id] ?? [],
-  ]));
+  ])), [routes, resolvedGeometries, version, fallbackGeometries]);
 }
 
 export function getRouteColor(routeId: string): string {
