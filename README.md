@@ -124,7 +124,7 @@ RoutePulse includes a configured campus transportation dataset for repeatable sc
 | Vehicles | 25 |
 | Scheduled trips | 200 |
 | Passenger demand groups | 900 |
-| Planning scenarios | 9 |
+| Planning scenarios | 10 |
 
 Available scenarios:
 
@@ -133,6 +133,7 @@ Available scenarios:
 - `road_closure`
 - `traffic_delay`
 - `vehicle_failure`
+- `fleet_shortage`
 - `mid_trip_breakdown`
 - `combined_disruption`
 - `event_peak`

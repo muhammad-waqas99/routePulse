@@ -12,6 +12,7 @@ from fastapi import APIRouter, HTTPException
 from app.api import deps
 from app.optimizer.fallback import fallback_plan
 from app.schemas.scenario import Scenario
+from app.simulation.travel_time import segment_duration_min
 from app.validation.constraints import validate_plan
 
 router = APIRouter(prefix="/api/v1", tags=["operations"])
@@ -48,6 +49,8 @@ def get_operations_overview() -> dict:
             "id": route.route_id,
             "name": route.route_id,
             "stopIds": route.stop_ids,
+            "segmentTravelMin": [segment_duration_min(route, index) for index in range(len(route.segment_travel_min))],
+            "segmentDistanceKm": route.segment_distance_km,
             "status": "active" if any(t.route_id == route.route_id for t in network.trips) else "inactive",
         }
         for route in network.routes
@@ -58,12 +61,15 @@ def get_operations_overview() -> dict:
     ]
 
     status_by_vehicle = {str(item.get("bus_id")): item for item in bus_status if isinstance(item, dict)}
+    first_trips = {}
+    for trip in sorted(network.trips, key=lambda item: (item.planned_departure_min, item.trip_id)):
+        first_trips.setdefault(trip.vehicle_id, trip)
     vehicles = []
     for vehicle in network.vehicles:
         snapshot = status_by_vehicle.get(vehicle.vehicle_id, {})
         current_stop = snapshot.get("current_stop_id", vehicle.initial_stop_id)
         available = bool(snapshot.get("available", True))
-        assigned_trip = next((trip for trip in network.trips if trip.vehicle_id == vehicle.vehicle_id), None)
+        assigned_trip = first_trips.get(vehicle.vehicle_id)
         vehicles.append({
             "id": vehicle.vehicle_id,
             "capacity": vehicle.capacity,

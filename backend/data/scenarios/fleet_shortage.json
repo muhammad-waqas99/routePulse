@@ -1,0 +1,14 @@
+{
+  "scenario_id": "fleet_shortage",
+  "seed": 42,
+  "evaluation_horizon_min": 780,
+  "demand_multipliers": {},
+  "travel_time_multipliers": {},
+  "unavailable_vehicle_ids": [
+    "BUS02",
+    "BUS08",
+    "BUS14"
+  ],
+  "vehicle_delays_min": {},
+  "description": "Three buses unavailable across three routes for the entire service day."
+}

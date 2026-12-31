@@ -1,3 +1,4 @@
+import AnalysisDetails from "./AnalysisDetails";
 import { busLabel, stopName } from "../../lib/analysisLabels";
 import { humanizeIdentifier } from "../../lib/presentation";
 import type { Stop } from "../../types/operations";
@@ -20,14 +21,8 @@ function serviceText(trip: BackendAssignment | undefined, stops: Stop[]) {
 export default function RouteSchedule({ services, stops }: Pick<RouteComparison, "services"> & { stops: Stop[] }) {
   const count = (field: string) => services.filter(service => service.fields.includes(field)).length;
   return (
-    <details className="border-t border-border">
-      <summary className="cursor-pointer px-4 py-3 text-sm font-medium hover:bg-slate-50 sm:px-5">
-        Trip schedule
-        <span className="ml-2 text-xs font-normal text-secondary">
-          {count("Bus")} reassigned · {count("Time")} retimed · {count("Added")} added · {count("Removed")} removed
-        </span>
-      </summary>
-      <div className="max-h-72 overflow-auto border-t border-border">
+    <AnalysisDetails title="Trip schedule" summary={`${count("Bus")} reassigned · ${count("Time")} retimed · ${count("Added")} added · ${count("Removed")} removed`}>
+      <div className="border-t border-border">
         <table className="w-full min-w-[680px] text-left text-sm tabular-nums">
           <thead className="sticky top-0 bg-surface-secondary text-xs text-secondary">
             <tr>{["Original", "Updated", "Changes"].map(title => <th key={title} className="px-4 py-2 font-medium">{title}</th>)}</tr>
@@ -43,6 +38,6 @@ export default function RouteSchedule({ services, stops }: Pick<RouteComparison,
           </tbody>
         </table>
       </div>
-    </details>
+    </AnalysisDetails>
   );
 }

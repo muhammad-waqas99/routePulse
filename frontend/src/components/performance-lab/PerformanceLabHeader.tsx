@@ -1,4 +1,5 @@
-import { CalendarClock, ChevronDown, LoaderCircle, Play, Waypoints } from "lucide-react";
+import AnalysisDetails from "./AnalysisDetails";
+import { CalendarClock, LoaderCircle, Play, Waypoints } from "lucide-react";
 import type { PerformanceRun } from "../../types/performanceLab";
 import type { Scenario } from "../../types/scenarios";
 import type { Stop } from "../../types/operations";
@@ -8,6 +9,7 @@ import AnalysisSelect from "./AnalysisSelect";
 type Props = {
   scenarios: { value: string; label: string }[];
   scenario?: Scenario;
+  legacyRun: boolean;
   stops: Stop[];
   runs: PerformanceRun[];
   selectedScenarioId: string;
@@ -20,7 +22,7 @@ type Props = {
 };
 
 export default function PerformanceLabHeader({
-  scenarios, scenario, stops, runs, selectedScenarioId, selectedRunId,
+  scenarios, scenario, legacyRun, stops, runs, selectedScenarioId, selectedRunId,
   onScenarioChange, onRunChange, onRunEvaluation, isRunning, loading,
 }: Props) {
   const disabled = loading || isRunning;
@@ -46,12 +48,10 @@ export default function PerformanceLabHeader({
         </button>
       </div>
       <div className="mt-3 flex min-h-5 items-start justify-between gap-3 text-sm text-secondary">
-        <details key={selectedScenarioId} className="group min-w-0">
-          <summary className="flex w-fit cursor-pointer list-none items-center gap-1 font-medium hover:text-primary [&::-webkit-details-marker]:hidden">
-            Scenario details <ChevronDown size={15} aria-hidden className="group-open:rotate-180" />
-          </summary>
+        <AnalysisDetails title="Scenario details">
           {scenario && (
-            <div className="mt-2 space-y-1">
+            <div className="space-y-2 border-t border-border p-5">
+              {legacyRun && <p className="font-medium">This older run has no saved scenario settings. Current settings are shown below.</p>}
               <p>{describeRun(scenario.description, stops)}</p>
               {Object.entries(scenario.demandMultipliers).map(([stop, multiplier]) =>
                 <p key={stop}>{describeRun(stop, stops)} · {multiplier}× demand</p>
@@ -62,7 +62,7 @@ export default function PerformanceLabHeader({
               {!!scenario.unavailableVehicleIds.length && <p>Unavailable buses · {scenario.unavailableVehicleIds.map(id => describeRun(id, stops)).join(", ")}</p>}
             </div>
           )}
-        </details>
+        </AnalysisDetails>
         {scenario && <span className="shrink-0 tabular-nums">{scenario.evaluationHorizonMin} min</span>}
       </div>
     </section>

@@ -24,6 +24,7 @@ def _peak_trip_loads(
     departures: dict[str, float],
     demand: Optional[list[PassengerDemand]],
     scenario: Scenario,
+    extras: list[TripAssignment] | None = None,
 ) -> dict[str, int]:
     if not demand:
         return {}
@@ -33,34 +34,28 @@ def _peak_trip_loads(
         (trip.trip_id, trip.route_id, departures[trip.trip_id])
         for trip in network.trips
     ]
+    trip_specs.extend((trip.trip_id, trip.route_id, trip.departure_min) for trip in extras or [])
     segment_loads = {
         trip_id: [0] * max(0, len(routes[route_id].stop_ids) - 1)
         for trip_id, route_id, _departure in trip_specs
     }
+    visits: dict[tuple[str, str], list[tuple[float, str, int, int]]] = {}
+    for trip_id, route_id, departure in trip_specs:
+        route = routes[route_id]
+        for origin, stop_id in enumerate(route.stop_ids[:-1]):
+            board_time = departure + _offset(route, origin, scenario)
+            for destination in range(origin + 1, len(route.stop_ids)):
+                pair = (stop_id, route.stop_ids[destination])
+                visits.setdefault(pair, []).append((board_time, trip_id, origin, destination))
+    for options in visits.values():
+        options.sort()
     for group in demand:
-        choice: tuple[tuple[float, str], str, int, int] | None = None
-        for trip_id, route_id, departure in trip_specs:
-            route = routes[route_id]
-            stops = route.stop_ids
-            if group.origin_stop_id not in stops or group.destination_stop_id not in stops:
-                continue
-            origin = stops.index(group.origin_stop_id)
-            destination = stops.index(group.destination_stop_id)
-            if origin >= destination:
-                continue
-
-            offset = _offset(route, origin, scenario)
-            board_time = departure + offset
-            if board_time < group.arrival_time_min:
-                continue
-            if board_time > group.arrival_time_min + group.max_wait_min:
-                continue
-            key = (board_time, trip_id)
-            if choice is None or key < choice[0]:
-                choice = (key, trip_id, origin, destination)
+        options = visits.get((group.origin_stop_id, group.destination_stop_id), [])
+        choice = next((visit for visit in options
+                       if group.arrival_time_min <= visit[0] <= group.arrival_time_min + group.max_wait_min), None)
         if choice is None:
             continue
-        _key, trip_id, origin, destination = choice
+        _, trip_id, origin, destination = choice
         passenger_count = int(round(
             group.passenger_count
             * scenario.demand_multipliers.get(group.origin_stop_id, 1.0)
@@ -109,29 +104,32 @@ def _demand_extra_trips(
             key=lambda group: (group.arrival_time_min, group.demand_id),
         )
 
+        windows = []
         for group in route_demand:
-            origin_index = route_stops[group.origin_stop_id]
-            stop_offset = _offset(route, origin_index, scenario)
+            offset = _offset(route, route_stops[group.origin_stop_id], scenario)
+            start = group.arrival_time_min - offset
+            count = round(group.passenger_count * scenario.demand_multipliers.get(group.origin_stop_id, 1))
+            windows.append((start, start + group.max_wait_min, count))
 
-            def serves(departure: int) -> bool:
-                board_time = departure + stop_offset
-                return group.arrival_time_min <= board_time <= group.arrival_time_min + group.max_wait_min
-
-            if any(serves(departure) for departure in scheduled_departures):
+        for start, end, _ in windows:
+            if any(start <= departure <= end for departure in scheduled_departures):
                 continue
-
-            earliest = max(start_min, group.arrival_time_min - stop_offset)
-            latest = min(horizon_end, group.arrival_time_min + group.max_wait_min - stop_offset)
             options = [
                 departure
-                for departure in range(earliest, latest + 1)
-                if serves(departure)
-                and all(abs(departure - scheduled) >= route.min_headway_min for scheduled in scheduled_departures)
+                for departure in range(max(start_min, start), min(horizon_end, end) + 1)
+                if all(abs(departure - scheduled) >= route.min_headway_min for scheduled in scheduled_departures)
             ]
             if not options:
                 continue
 
-            departure = min(options, key=lambda value: (value + stop_offset - group.arrival_time_min, value))
+            uncovered = [(start, end, count) for start, end, count in windows
+                         if not any(start <= time <= end for time in scheduled_departures)]
+
+            def benefit(minute: int) -> tuple[int, int]:
+                served = sum(count for start, end, count in uncovered if start <= minute <= end)
+                return served, -minute
+
+            departure = max(options, key=benefit)
             trip_id = f"OPT_{route.route_id}_{departure}"
             if trip_id in existing_ids:
                 continue
@@ -266,7 +264,8 @@ def _ranked_extras(
     demand: list[PassengerDemand] | None, prediction: PredictionOutput | None,
 ) -> list[TripAssignment]:
     routes = network.routes_by_id
-    proposals = _demand_extra_trips(network, scenario, base.assignments, demand)
+    scheduled_jobs = base.assignments + base.extra_trips
+    proposals = _demand_extra_trips(network, scenario, scheduled_jobs, demand)
     if not demand and prediction:
         for forecast in prediction.stop_forecasts:
             if forecast.crowding_risk != "HIGH":
@@ -281,7 +280,7 @@ def _ranked_extras(
     deadlines = {}
     for route in network.routes:
         offsets = {stop: _offset(route, i, scenario) for i, stop in enumerate(route.stop_ids)}
-        scheduled = [t.departure_min for t in base.assignments if t.route_id == route.route_id]
+        scheduled = [t.departure_min for t in scheduled_jobs if t.route_id == route.route_id]
         windows = []
         for group in demand or []:
             origin, destination = group.origin_stop_id, group.destination_stop_id

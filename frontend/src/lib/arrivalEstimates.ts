@@ -10,19 +10,13 @@ export interface StopArrival {
 }
 
 function parseTime(value: string): number | null {
-  const match = /^(\d{1,2}):(\d{2})$/.exec(value);
+  const match = /^([01]?\d|2[0-3]):([0-5]\d)$/.exec(value);
   return match ? Number(match[1]) * 60 + Number(match[2]) : null;
 }
 
-function formatTime(minutes: number): string {
-  const normalized = ((minutes % 1440) + 1440) % 1440;
-  return `${String(Math.floor(normalized / 60)).padStart(2, "0")}.${String(normalized % 60).padStart(2, "0")}`;
-}
-
-function formatClock(value: string): string {
-  return value.replace(/^(\d{1,2}):(\d{2})$/, (_match, hours: string, minutes: string) =>
-    `${hours.padStart(2, "0")}.${minutes}`,
-  );
+function formatTime(minutes: number) {
+  const hours = Math.floor(minutes / 60) % 24;
+  return `${String(hours).padStart(2, "0")}:${String(minutes % 60).padStart(2, "0")}`;
 }
 
 export function getNextStopArrival(
@@ -33,42 +27,34 @@ export function getNextStopArrival(
   now = new Date(),
 ): StopArrival | null {
   const nowMinutes = now.getHours() * 60 + now.getMinutes();
-  const live = etas.filter((eta) => eta.stopId === stopId)
-    .map((eta) => ({
-      tripId: eta.tripId,
-      routeId: trips.find((trip) => trip.id === eta.tripId)?.routeId ?? "",
-      scheduledArrival: formatClock(eta.scheduledArrival),
-      estimatedArrival: formatClock(eta.estimatedArrival),
-      dayOffset: 0,
-      source: "live" as const,
-    }))
-    .sort((first, second) => first.estimatedArrival.localeCompare(second.estimatedArrival));
-  if (live.length) return live[0];
-
-  const routeById = new Map(routes.map((route) => [route.id, route]));
-  const candidates: Array<StopArrival & { minutesAway: number }> = [];
+  const routeById = new Map(routes.map(route => [route.id, route]));
+  const live = new Map(etas.filter(eta => eta.stopId === stopId).map(eta => [eta.tripId, eta]));
+  let next: StopArrival | null = null;
+  let earliest = Infinity;
   for (const trip of trips) {
     const route = routeById.get(trip.routeId);
     const stopIndex = route?.stopIds.indexOf(stopId) ?? -1;
     const departure = parseTime(trip.departureTime);
-    if (!route || stopIndex < 0 || departure === null || !route.segmentTravelMin) continue;
-    const travelTime = route.segmentTravelMin.slice(0, stopIndex).reduce((total, minutes) => total + minutes, 0);
-    let arrivalMinute = departure + travelTime;
-    let dayOffset = 0;
-    while (arrivalMinute < nowMinutes) {
-      arrivalMinute += 1440;
-      dayOffset += 1;
-    }
-    candidates.push({
+    if (!route || stopIndex < 0 || departure === null || trip.status === "cancelled" || trip.status === "completed") continue;
+    const eta = live.get(trip.id);
+    const estimate = eta && parseTime(eta.estimatedArrival);
+    const segments = route.segmentTravelMin?.slice(0, stopIndex) ?? [];
+    const supplied = eta && parseTime(eta.scheduledArrival);
+    if (supplied == null && (segments.length !== stopIndex || segments.some(value => !Number.isFinite(value) || value < 0))) continue;
+    const scheduled = supplied ?? departure + Math.round(segments.reduce((total, value) => total + value, 0));
+    const minute = (estimate ?? scheduled) % 1440;
+    const dayOffset = minute < nowMinutes ? 1 : 0;
+    const arrival = minute + dayOffset * 1440;
+    if (arrival >= earliest) continue;
+    earliest = arrival;
+    next = {
       tripId: trip.id,
       routeId: trip.routeId,
-      scheduledArrival: formatClock(trip.departureTime),
-      estimatedArrival: formatTime(arrivalMinute),
+      scheduledArrival: formatTime(scheduled),
+      estimatedArrival: formatTime(minute),
       dayOffset,
-      source: "schedule",
-      minutesAway: arrivalMinute - nowMinutes,
-    });
+      source: estimate == null ? "schedule" : "live",
+    };
   }
-  candidates.sort((first, second) => first.minutesAway - second.minutesAway);
-  return candidates[0] ?? null;
+  return next;
 }

@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Bell, Menu } from "lucide-react";
 
 import { navigationItems, type PageId } from "../../config/navigation";
@@ -11,6 +11,7 @@ import Sidebar from "./Sidebar";
 import { presentAlert } from "../../lib/presentation";
 
 export default function AppLayout() {
+  const content = useRef<HTMLElement>(null);
   const [activePage, setActivePage] = useState<PageId>("operations");
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
@@ -29,6 +30,7 @@ export default function AppLayout() {
   );
 
   function handleNavigate(pageId: PageId) {
+    if (pageId !== activePage) content.current?.scrollTo({ top: 0, behavior: "instant" });
     setActivePage(pageId);
     setIsSidebarOpen(false);
     setIsNotificationsOpen(false);
@@ -139,7 +141,7 @@ export default function AppLayout() {
           </div>
         </header>
 
-        <main className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
+        <main ref={content} className="min-h-0 min-w-0 flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8">
           <div className={activePage === "performance-lab" ? "sr-only" : "mb-6"}>
             <h1 className="text-2xl font-semibold tracking-tight">
               {activeItem?.label ?? "Operations"}

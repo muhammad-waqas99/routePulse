@@ -16,7 +16,7 @@
     "vehicles": 25,
     "trips": 200,
     "demand_groups": 900,
-    "scenarios": 5
+    "scenarios": 10
   },
   "road_geometry_source": "OSRM public routing demo server",
   "road_geometry_retrieved_utc": "2026-10-17T11:03:10.418543+00:00",

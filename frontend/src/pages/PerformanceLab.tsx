@@ -12,7 +12,7 @@ import PerformanceRouteMap from "../components/performance-lab/PerformanceRouteM
 
 import { getPerformanceLab, getPerformanceRunDetail } from "../api/evaluation";
 import { runOptimization } from "../api/optimization";
-import { getScenarios } from "../api/scenarios";
+import { getScenarios, toScenario } from "../api/scenarios";
 import type { PerformanceLabData, PerformanceMetrics } from "../types/performanceLab";
 import type { BackendEvaluationResponse } from "../types/optimization";
 import type { OperationsData } from "../types/operations";
@@ -175,6 +175,7 @@ export default function PerformanceLab({ overview, overviewLoading }: Props) {
   const selectedRunDetail = runDetail && (
     runDetail.evaluation_id === selectedRun?.runId || runDetail.baseline?.run_id === selectedRun?.runId
   ) ? runDetail : null;
+  const displayedScenario = selectedRunDetail?.scenario ? toScenario(selectedRunDetail.scenario) : selectedScenario;
   const detailedMetrics = useMemo(() => metricsFromDetail(selectedRunDetail), [selectedRunDetail]);
   const metrics = selectedRun?.metrics ?? detailedMetrics;
   const fleetUtilization = useMemo(() => {
@@ -241,7 +242,8 @@ export default function PerformanceLab({ overview, overviewLoading }: Props) {
     <div ref={controls} tabIndex={-1} className="min-w-0 scroll-mt-5 space-y-5 outline-none">
       <PerformanceLabHeader
         scenarios={scenarioOptions}
-        scenario={selectedScenario}
+        scenario={displayedScenario}
+        legacyRun={Boolean(selectedRunDetail && !selectedRunDetail.scenario)}
         stops={overview?.stops ?? []}
         loading={isLoading}
         runs={scenarioRuns}
@@ -262,7 +264,7 @@ export default function PerformanceLab({ overview, overviewLoading }: Props) {
             evaluation={selectedRunDetail}
             loading={detailLoading || overviewLoading}
             data={overview}
-            closedLinks={selectedScenario?.closedLinks}
+            closedLinks={displayedScenario?.closedLinks}
           />
           {metrics && <PerformanceCharts metrics={metrics} evaluation={selectedRunDetail} />}
           <FleetUtilization vehicles={fleetUtilization.length ? fleetUtilization : selectedRun?.fleetUtilization ?? []} />

@@ -2106,145 +2106,145 @@
       "trip_id": "T0163",
       "route_id": "R09",
       "vehicle_id": "BUS22",
-      "planned_departure_min": 504,
-      "departure_window_start_min": 499,
-      "departure_window_end_min": 509
+      "planned_departure_min": 505,
+      "departure_window_start_min": 500,
+      "departure_window_end_min": 510
     },
     {
       "trip_id": "T0164",
       "route_id": "R09",
       "vehicle_id": "BUS23",
-      "planned_departure_min": 538,
-      "departure_window_start_min": 533,
-      "departure_window_end_min": 543
+      "planned_departure_min": 539,
+      "departure_window_start_min": 534,
+      "departure_window_end_min": 544
     },
     {
       "trip_id": "T0165",
       "route_id": "R09",
       "vehicle_id": "BUS22",
-      "planned_departure_min": 572,
-      "departure_window_start_min": 567,
-      "departure_window_end_min": 577
+      "planned_departure_min": 574,
+      "departure_window_start_min": 569,
+      "departure_window_end_min": 579
     },
     {
       "trip_id": "T0166",
       "route_id": "R09",
       "vehicle_id": "BUS23",
-      "planned_departure_min": 606,
-      "departure_window_start_min": 601,
-      "departure_window_end_min": 611
+      "planned_departure_min": 608,
+      "departure_window_start_min": 603,
+      "departure_window_end_min": 613
     },
     {
       "trip_id": "T0167",
       "route_id": "R09",
       "vehicle_id": "BUS22",
-      "planned_departure_min": 640,
-      "departure_window_start_min": 635,
-      "departure_window_end_min": 645
+      "planned_departure_min": 643,
+      "departure_window_start_min": 638,
+      "departure_window_end_min": 648
     },
     {
       "trip_id": "T0168",
       "route_id": "R09",
       "vehicle_id": "BUS23",
-      "planned_departure_min": 674,
-      "departure_window_start_min": 669,
-      "departure_window_end_min": 679
+      "planned_departure_min": 677,
+      "departure_window_start_min": 672,
+      "departure_window_end_min": 682
     },
     {
       "trip_id": "T0169",
       "route_id": "R09",
       "vehicle_id": "BUS22",
-      "planned_departure_min": 708,
-      "departure_window_start_min": 703,
-      "departure_window_end_min": 713
+      "planned_departure_min": 712,
+      "departure_window_start_min": 707,
+      "departure_window_end_min": 717
     },
     {
       "trip_id": "T0170",
       "route_id": "R09",
       "vehicle_id": "BUS23",
-      "planned_departure_min": 742,
-      "departure_window_start_min": 737,
-      "departure_window_end_min": 747
+      "planned_departure_min": 746,
+      "departure_window_start_min": 741,
+      "departure_window_end_min": 751
     },
     {
       "trip_id": "T0171",
       "route_id": "R09",
       "vehicle_id": "BUS22",
-      "planned_departure_min": 776,
-      "departure_window_start_min": 771,
-      "departure_window_end_min": 781
+      "planned_departure_min": 781,
+      "departure_window_start_min": 776,
+      "departure_window_end_min": 786
     },
     {
       "trip_id": "T0172",
       "route_id": "R09",
       "vehicle_id": "BUS23",
-      "planned_departure_min": 810,
-      "departure_window_start_min": 805,
-      "departure_window_end_min": 815
+      "planned_departure_min": 815,
+      "departure_window_start_min": 810,
+      "departure_window_end_min": 820
     },
     {
       "trip_id": "T0173",
       "route_id": "R09",
       "vehicle_id": "BUS22",
-      "planned_departure_min": 844,
-      "departure_window_start_min": 839,
-      "departure_window_end_min": 849
+      "planned_departure_min": 850,
+      "departure_window_start_min": 845,
+      "departure_window_end_min": 855
     },
     {
       "trip_id": "T0174",
       "route_id": "R09",
       "vehicle_id": "BUS23",
-      "planned_departure_min": 878,
-      "departure_window_start_min": 873,
-      "departure_window_end_min": 883
+      "planned_departure_min": 884,
+      "departure_window_start_min": 879,
+      "departure_window_end_min": 889
     },
     {
       "trip_id": "T0175",
       "route_id": "R09",
       "vehicle_id": "BUS22",
-      "planned_departure_min": 912,
-      "departure_window_start_min": 907,
-      "departure_window_end_min": 917
+      "planned_departure_min": 919,
+      "departure_window_start_min": 914,
+      "departure_window_end_min": 924
     },
     {
       "trip_id": "T0176",
       "route_id": "R09",
       "vehicle_id": "BUS23",
-      "planned_departure_min": 946,
-      "departure_window_start_min": 941,
-      "departure_window_end_min": 951
+      "planned_departure_min": 953,
+      "departure_window_start_min": 948,
+      "departure_window_end_min": 958
     },
     {
       "trip_id": "T0177",
       "route_id": "R09",
       "vehicle_id": "BUS22",
-      "planned_departure_min": 980,
-      "departure_window_start_min": 975,
-      "departure_window_end_min": 985
+      "planned_departure_min": 988,
+      "departure_window_start_min": 983,
+      "departure_window_end_min": 993
     },
     {
       "trip_id": "T0178",
       "route_id": "R09",
       "vehicle_id": "BUS23",
-      "planned_departure_min": 1014,
-      "departure_window_start_min": 1009,
-      "departure_window_end_min": 1019
+      "planned_departure_min": 1022,
+      "departure_window_start_min": 1017,
+      "departure_window_end_min": 1027
     },
     {
       "trip_id": "T0179",
       "route_id": "R09",
       "vehicle_id": "BUS22",
-      "planned_departure_min": 1048,
-      "departure_window_start_min": 1043,
-      "departure_window_end_min": 1053
+      "planned_departure_min": 1057,
+      "departure_window_start_min": 1052,
+      "departure_window_end_min": 1062
     },
     {
       "trip_id": "T0180",
       "route_id": "R09",
       "vehicle_id": "BUS23",
-      "planned_departure_min": 1082,
-      "departure_window_start_min": 1077,
-      "departure_window_end_min": 1087
+      "planned_departure_min": 1091,
+      "departure_window_start_min": 1086,
+      "departure_window_end_min": 1096
     },
     {
       "trip_id": "T0181",

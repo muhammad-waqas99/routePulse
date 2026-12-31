@@ -5,14 +5,19 @@ These scenarios use configured inputs. Their results are simulated estimates. Ru
 | Scenario ID | Conditions |
 |---|---|
 | normal | Unmodified service and passenger demand |
-| demand_surge | Demand at S14 and S34 multiplied by 1.8 |
-| traffic_delay | Travel times on R01, R02 and R05 multiplied by 1.35 |
+| demand_surge | Demand at S08, S16, S18, S20, S25, S31 and S32 multiplied by 1.35 |
+| traffic_delay | Travel times on R02, R05 and R06 multiplied by 1.35 |
 | road_closure | The link between S05 and S01 is closed both ways. The model uses S36 for through travel and keeps existing boarding stops. |
 | vehicle_failure | BUS02 unavailable for the entire window |
+| fleet_shortage | BUS02, BUS08 and BUS14 unavailable for the entire window |
 | mid_trip_breakdown | BUS02 stops at minute 463, during its first published trip. The planner knows the failure time in advance. |
-| combined_disruption | BUS02 unavailable, R04 and R05 travel times multiplied by 1.15, S14 demand multiplied by 1.3 |
-| event_peak | Demand multiplied by 1.5 at S02 and S03 and by 1.4 at S30 |
+| combined_disruption | BUS02 unavailable, R04 and R05 travel times multiplied by 1.15, demand at S08, S16 and S25 multiplied by 1.4 |
+| event_peak | Event-day demand multiplied by 1.5 at S11, S12, S18, S20, S31, S32, S39 and S40 |
 | limited_service | No extra departures. The planner can hold buses at intermediate stops for up to ten minutes per trip. |
+
+The normal timetable uses the 900 configured origin and destination groups. Route 9 uses alternating 34- and 35-minute departure intervals so each of its two buses has a 69-minute cycle including the return and turnaround. Demand multipliers apply to each group for the entire service day. The simulator rounds each adjusted group to a whole passenger count. The stress scenarios are synthetic assumptions, not observations of campus service.
+
+Baseline and candidate use the same demand, closures, vehicle availability and horizon. Extra trips and repositioning can raise costs. Compare passenger coverage together with operating cost and distance. Older evaluations without a saved scenario snapshot can have different input settings.
 
 The `max_trip_hold_min` setting defaults to zero. In `limited_service`, the ten-minute limit applies to the sum of all holds on one trip. The original departure windows, fleet capacities, passenger wait limits and zero extra-trip limit still apply. Set the hold limit to zero to test the original timing restrictions.
 

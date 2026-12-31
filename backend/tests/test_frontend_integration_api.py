@@ -56,6 +56,8 @@ def test_operations_overview_returns_configured_snapshot(tmp_path: Path, monkeyp
     assert body["stops"][0]["latitude"] == 1.0
     assert body["vehicles"][0]["currentStopId"] == "S2"
     assert body["etas"] == []
+    assert body["routes"][0]["segmentTravelMin"] == [5]
+    assert body["routes"][0]["segmentDistanceKm"] == [1.5]
     assert len(body["alerts"]) == 1
     assert body["alerts"][0]["title"] == "Passenger load checks unavailable"
 
@@ -73,6 +75,9 @@ def test_evaluation_history_endpoints_return_real_evaluation(tmp_path: Path, mon
     created = client.post("/api/v1/evaluate", json={"scenario_id": "normal"})
     assert created.status_code == 200
     evaluation_id = created.json()["evaluation_id"]
+    assert created.json()["scenario"]["evaluation_horizon_min"] == 60
+    stored = client.get(f"/api/v1/evaluations/{evaluation_id}").json()
+    assert stored["scenario"] == created.json()["scenario"]
     assert evaluation_id
     assert created.json()["candidate"] is not None
 

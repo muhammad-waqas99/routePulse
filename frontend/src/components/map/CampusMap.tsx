@@ -1,4 +1,5 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import MapPopup from "./MapPopup";
+import { Fragment, useEffect, useMemo } from "react";
 import { divIcon, latLngBounds } from "leaflet";
 import {
   CircleMarker,
@@ -6,7 +7,6 @@ import {
   Marker,
   Pane,
   Polyline,
-  Popup,
   TileLayer,
   Tooltip,
   useMap,
@@ -15,18 +15,20 @@ import { Minus, Plus, RotateCcw } from "lucide-react";
 
 import { networkMapConfig } from "../../config/networkMap";
 import { getRouteColor, useRoadRouteGeometries } from "../../lib/mapRoutes";
-import { getNextStopArrival } from "../../lib/arrivalEstimates";
-import { humanizeIdentifier, routeLabel } from "../../lib/presentation";
-import type { EtaRecord, Route, Stop, Trip, Vehicle } from "../../types/operations";
+import type { StopArrival } from "../../lib/arrivalEstimates";
+import { busLabel } from "../../lib/analysisLabels";
+import { routeLabel } from "../../lib/presentation";
+import type { Route, Stop, Vehicle } from "../../types/operations";
 
 interface CampusMapProps {
   stops: Stop[];
   routes: Route[];
   vehicles: Vehicle[];
-  trips: Trip[];
-  etas: EtaRecord[];
+  selectedRouteId: string;
+  onRouteSelect: (routeId: string) => void;
+  arrivalsByStop: Map<string, StopArrival | null>;
   selectedStopId: string | null;
-  onStopSelect: (stopId: string) => void;
+  onStopSelect: (stopId: string | null) => void;
 }
 
 interface RouteLinesProps {
@@ -38,40 +40,43 @@ interface RouteLinesProps {
 }
 
 
-const busIcon = divIcon({
-  className: "",
-  html: `
-    <div style="
-      width: 38px;
-      height: 38px;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      background: #0F172A;
-      border: 2px solid white;
-      border-radius: 12px;
-      box-shadow: 0 2px 8px rgba(15, 23, 42, 0.25);
-    ">
-      <svg
-        width="23"
-        height="23"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="white"
-        stroke-width="1.8"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      >
-        <path d="M8 6v6m8-6v6M4 12h16" />
-        <rect x="4" y="3" width="16" height="15" rx="2" />
-        <path d="M6 18v2m12-2v2M8 15h.01M16 15h.01" />
-      </svg>
-    </div>
-  `,
-  iconSize: [38, 38],
-  iconAnchor: [19, 52],
-  popupAnchor: [0, -50],
-});
+function busIcon(count: number) {
+  return divIcon({
+    className: "",
+    html: `
+      <div style="
+        width: 38px;
+        height: 38px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        background: #0F172A;
+        border: 2px solid white;
+        border-radius: 12px;
+        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.25);
+      ">
+        <svg
+          width="23"
+          height="23"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="white"
+          stroke-width="1.8"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <path d="M8 6v6m8-6v6M4 12h16" />
+          <rect x="4" y="3" width="16" height="15" rx="2" />
+          <path d="M6 18v2m12-2v2M8 15h.01M16 15h.01" />
+        </svg>
+        ${count > 1 ? `<span class="absolute -right-2 -top-2 rounded-full bg-primary px-1.5 text-xs font-semibold text-white">${count}</span>` : ""}
+      </div>
+    `,
+    iconSize: [38, 38],
+    iconAnchor: [19, 52],
+    popupAnchor: [0, -50],
+  });
+}
 
 function RouteLines({
   routes,
@@ -102,14 +107,20 @@ function RouteLines({
   );
 }
 
-function FitMapToStops({ stops }: { stops: Stop[] }) {
+function FitMapToStops({ stops, selectedStopId }: { stops: Stop[]; selectedStopId: string | null }) {
   const map = useMap();
 
+
   useEffect(() => {
+    if (!selectedStopId) map.closePopup();
+  }, [map, selectedStopId]);
+
+  useEffect(() => {
+    map.closePopup();
     if (stops.length === 0) return;
 
     const bounds = latLngBounds(stops.map((stop) => [stop.latitude, stop.longitude] as [number, number]));
-    map.fitBounds(bounds, { padding: [36, 36], maxZoom: 14 });
+    map.fitBounds(bounds, { paddingTopLeft: [40, 68], paddingBottomRight: [40, 40], maxZoom: 14, animate: false });
   }, [map, stops]);
 
   return null;
@@ -132,11 +143,11 @@ function MapControls({ allStops, onReset }: MapControlsProps) {
     }
 
     const bounds = latLngBounds(allStops.map((stop) => [stop.latitude, stop.longitude] as [number, number]));
-    map.fitBounds(bounds, { padding: [36, 36], maxZoom: 14 });
+    map.fitBounds(bounds, { paddingTopLeft: [40, 68], paddingBottomRight: [40, 40], maxZoom: 14, animate: false });
   }
 
   return (
-    <div className="absolute right-3 top-3 z-10 flex flex-col gap-1">
+    <div className="absolute right-3 top-3 z-[500] flex flex-col gap-1 group-has-[.leaflet-popup]:hidden">
       <button
         type="button"
         onClick={() => map.zoomIn()}
@@ -172,21 +183,22 @@ export default function CampusMap({
   stops,
   routes,
   vehicles,
-  trips,
-  etas,
+  selectedRouteId,
+  onRouteSelect,
+  arrivalsByStop,
   selectedStopId,
   onStopSelect,
 }: CampusMapProps) {
-  const [selectedRouteId, setSelectedRouteId] = useState("all");
+  function setSelectedRouteId(routeId: string) {
+    onStopSelect(null);
+    onRouteSelect(routeId);
+  }
 
-
-
-  
   const visibleStops = useMemo(
     () =>
       selectedRouteId === "all"
         ? stops
-        : stops.filter((stop) => stop.id === "S01" ||
+        : stops.filter((stop) =>
             routes
               .find((route) => route.id === selectedRouteId)
               ?.stopIds.includes(stop.id),
@@ -203,57 +215,32 @@ export default function CampusMap({
       selectedRouteId === "all" || vehicle.routeId === selectedRouteId
     );
   });
-  const arrivalsByStop = useMemo(
-    () => new Map(stops.map((stop) => [stop.id, getNextStopArrival(stop.id, routes, trips, etas)])),
-    [stops, routes, trips, etas],
-  );
+  const busesAtStops = new Map<string, Vehicle[]>();
+  for (const vehicle of visibleVehicles) {
+    const stop = vehicle.currentStopId;
+    if (stop) busesAtStops.set(stop, [...(busesAtStops.get(stop) ?? []), vehicle]);
+  }
 
   return (
     <div className="space-y-3">
       <div className="min-w-0 space-y-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setSelectedRouteId("all")}
-            className={`min-h-10 shrink-0 rounded-lg border px-3 py-2 text-sm font-medium transition ${
-              selectedRouteId === "all"
-                ? "border-primary bg-primary text-white"
-                : "border-border bg-white text-foreground hover:bg-slate-50"
-            }`}
-          >
+        <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6" role="group" aria-label="Select route">
+          <button type="button" onClick={() => setSelectedRouteId("all")} aria-pressed={selectedRouteId === "all"}
+            className="min-h-10 rounded-lg border border-border text-sm font-medium hover:border-primary aria-pressed:border-primary aria-pressed:bg-primary aria-pressed:text-white sm:row-span-2">
             All
           </button>
-
-          <div
-            className="flex min-w-0 max-w-full flex-1 flex-nowrap items-center gap-2 overflow-x-auto overflow-y-hidden rounded-lg bg-slate-50 p-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
-            aria-label="Select route"
-          >
-            {routes.map((route) => {
-              const color = getRouteColor(route.id);
-              const isSelected = selectedRouteId === route.id;
-
-              return (
-                <button
-                  key={route.id}
-                  type="button"
-                  title={routeLabel(route)}
-                  onClick={() => setSelectedRouteId(route.id)}
-                  className="min-h-10 shrink-0 whitespace-nowrap rounded-lg border px-3 py-2 text-sm font-medium transition"
-                  style={{
-                    borderColor: color,
-                    backgroundColor: isSelected ? color : "#FFFFFF",
-                    color: isSelected ? "#FFFFFF" : color,
-                  }}
-                >
-                  {routeLabel(route)}
-                </button>
-              );
-            })}
-          </div>
+          {routes.map(route => (
+            <button key={route.id} type="button" aria-pressed={selectedRouteId === route.id}
+              onClick={() => setSelectedRouteId(route.id)}
+              className="flex min-h-10 items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-border bg-white text-xs font-medium hover:bg-slate-50 aria-pressed:border-primary aria-pressed:bg-primary-soft aria-pressed:text-primary sm:text-sm">
+              <span aria-hidden className="h-1 w-2.5 rounded-full sm:w-4" style={{ backgroundColor: getRouteColor(route.id) }} />
+              {routeLabel(route)}
+            </button>
+          ))}
         </div>
 
         <span className="block text-xs text-secondary">
-          {routes.length} routes · {visibleStops.length} stops · {visibleVehicles.length} buses
+          {selectedRouteId === "all" ? routes.length + " routes" : "1 route"} · {visibleStops.length} stops · {visibleVehicles.length} buses
         </span>
       </div>
 
@@ -266,16 +253,17 @@ export default function CampusMap({
           maxZoom={networkMapConfig.maxZoom}
           maxBounds={networkMapConfig.maxBounds}
           maxBoundsViscosity={1}
-          scrollWheelZoom
+          zoomControl={false}
+          scrollWheelZoom={false}
           zoomSnap={0.5}
-          className="h-full w-full"
+          className="group h-full w-full"
         >
           <TileLayer
             attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors'
             url="https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png"
           />
 
-          <FitMapToStops stops={visibleStops} />
+          <FitMapToStops stops={visibleStops} selectedStopId={selectedStopId} />
 
    
           <Pane name="route-lines" style={{ zIndex: 410 }}>
@@ -299,15 +287,13 @@ export default function CampusMap({
               const isUniversityTerminal = stop.id === "S01";
               const isSelected = stop.id === selectedStopId;
 
-              const stopRoute = routes.find(
-                (r) => r.stopIds.includes(stop.id) && stop.id !== "S01",
-              );
-
-              const routeColor = getRouteColor(stopRoute?.id ?? stop.id);
+              const serving = routes.filter(route => route.stopIds.includes(stop.id) &&
+                (selectedRouteId === "all" || route.id === selectedRouteId));
+              const routeColor = getRouteColor(serving[0]?.id ?? stop.id);
               const nextArrival = arrivalsByStop.get(stop.id);
 
               return (
-                <div key={stop.id}>
+                <Fragment key={stop.id}>
                 
                   <CircleMarker
                     center={[stop.latitude, stop.longitude]}
@@ -338,52 +324,47 @@ export default function CampusMap({
                       fillOpacity: 0,
                     }}
                   >
-                    <Tooltip direction="top" offset={[0, -12]}>
-                      {stop.name}
-                    </Tooltip>
+                    {!isSelected && <Tooltip pane="tooltipPane" direction="top" offset={[0, -12]}>{stop.name}</Tooltip>}
 
-                    <Popup>
-                      <div>
-                        <p className="font-semibold">{stop.name}</p>
-                        {isUniversityTerminal && (
-                          <p>University Terminal — all routes end here</p>
+                    <MapPopup>
+                      <div className="space-y-1 text-sm">
+                        <strong className="block">{stop.name}</strong>
+                        <div>{isUniversityTerminal && selectedRouteId === "all" ? "Campus terminal" : serving.map(routeLabel).join(", ")}</div>
+                        {nextArrival && (
+                          <div>
+                            {nextArrival.source === "live" ? "Live" : "Scheduled"} · {nextArrival.estimatedArrival}
+                            {nextArrival.dayOffset ? " tomorrow" : ""}
+                            {serving.length > 1 && " · " + serving.filter(route => route.id === nextArrival.routeId).map(routeLabel).join(", ")}
+                          </div>
                         )}
-                        {stopRoute && <p>Route: {routeLabel(stopRoute)}</p>}
-                        {nextArrival && <p>Next {nextArrival.estimatedArrival}{nextArrival.dayOffset ? ` (+${nextArrival.dayOffset} day)` : ""} · {nextArrival.source === "live" ? "Live" : "Scheduled"} · {routeLabel(routes.find((route) => route.id === nextArrival.routeId) ?? { id: nextArrival.routeId, name: nextArrival.routeId, stopIds: [], status: "active" })}</p>}
                       </div>
-                    </Popup>
+                    </MapPopup>
                   </CircleMarker>
-                </div>
+                </Fragment>
               );
             })}
           </Pane>
 
-          {visibleVehicles.map((vehicle) => {
-            const currentStop = stops.find(
-              (stop) => stop.id === vehicle.currentStopId,
-            );
-
-            const assignedRoute = routes.find(
-              (route) => route.id === vehicle.routeId,
-            );
-
-            if (!currentStop) return null;
-
+          {[...busesAtStops].map(([stopId, buses]) => {
+            const stop = stops.find(item => item.id === stopId);
+            if (!stop) return null;
+            const title = buses.map(bus => busLabel(bus.id)).join(", ");
             return (
-              <Marker
-                key={vehicle.id}
-                position={[currentStop.latitude, currentStop.longitude]}
-                icon={busIcon}
-                zIndexOffset={1000}
-              >
-                <Popup>
-                  <div>
-                    <p className="font-semibold">{humanizeIdentifier(vehicle.id)}</p>
-                    <p>Planned route: {assignedRoute?.name ?? "No route"}</p>
-                    <p>Current stop: {currentStop.name}</p>
-                    <p>Capacity: {vehicle.capacity} passengers</p>
-                  </div>
-                </Popup>
+              <Marker key={stopId} position={[stop.latitude, stop.longitude]} icon={busIcon(buses.length)}
+                title={title} alt={title} autoPanOnFocus={false}>
+                <MapPopup>
+                  <strong>{stop.name}</strong>
+                  <ul className="mt-2 space-y-1">
+                    {buses.map(bus => {
+                      const route = routes.find(item => item.id === bus.routeId);
+                      return (
+                        <li key={bus.id}>
+                          {busLabel(bus.id)} · {route ? routeLabel(route) : "Unassigned"} · {bus.capacity} seats
+                        </li>
+                      );
+                    })}
+                  </ul>
+                </MapPopup>
               </Marker>
             );
           })}

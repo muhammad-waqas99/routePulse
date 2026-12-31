@@ -1,6 +1,7 @@
+import MapPopup from "../map/MapPopup";
 import { useEffect, useMemo, useState } from "react";
 import { latLngBounds } from "leaflet";
-import { CircleMarker, MapContainer, Pane, Polyline, Popup, TileLayer, Tooltip, useMap } from "react-leaflet";
+import { CircleMarker, MapContainer, Pane, Polyline, TileLayer, Tooltip, useMap } from "react-leaflet";
 import { describeRun } from "../../lib/analysisLabels";
 import { humanizeIdentifier } from "../../lib/presentation";
 import { Scan } from "lucide-react";
@@ -83,7 +84,7 @@ export default function RunMapCanvas({ data, comparison, selectedRoute, onRoute,
           {layer !== "Updated" && visible.filter(route => route.before && route.points.length > 1).map(route => (
             <Polyline key={route.id} positions={route.points} eventHandlers={{ click: () => onRoute(route.id) }}
               pathOptions={{ color: grey, weight: layer === "Compare" && route.after ? 12 : 6, opacity: 0.95, dashArray: "12 7", lineCap: "butt" }}>
-              <Tooltip>{humanizeIdentifier(route.id)} · {route.before} original trips</Tooltip>
+              <Tooltip pane="tooltipPane">{humanizeIdentifier(route.id)} · {route.before} original trips</Tooltip>
             </Polyline>
           ))}
         </Pane>
@@ -91,20 +92,20 @@ export default function RunMapCanvas({ data, comparison, selectedRoute, onRoute,
           {layer !== "Original" && visible.filter(route => route.after && route.points.length > 1).map(route => (
             <Polyline key={route.id} positions={route.points} eventHandlers={{ click: () => onRoute(route.id) }}
               pathOptions={{ color: blue, weight: 4.5, opacity: 0.96 }}>
-              <Tooltip>{humanizeIdentifier(route.id)} · {route.after} updated trips</Tooltip>
+              <Tooltip pane="tooltipPane">{humanizeIdentifier(route.id)} · {route.after} updated trips</Tooltip>
             </Polyline>
           ))}
         </Pane>
         <Pane name="analysis-closures" style={{ zIndex: 430 }}>
           {showClosure && [...closed].map(([label, points]) => (
             <Polyline key={label} positions={points} pathOptions={{ color: "#b91c1c", weight: 3, dashArray: "4 6" }}>
-              <Tooltip>Closed link · {describeRun(label, data.stops)}</Tooltip>
+              <Tooltip pane="tooltipPane">Closed link · {describeRun(label, data.stops)}</Tooltip>
             </Polyline>
           ))}
           {data.stops.filter(stop => waypoints.has(stop.id) && !stopIds.has(stop.id)).map(stop => (
             <CircleMarker key={stop.id} center={[stop.latitude, stop.longitude]} radius={5}
               pathOptions={{ color: "#0f172a", weight: 2, fillColor: "white", fillOpacity: 1 }}>
-              <Tooltip direction="left" offset={[-5, 0]}>Via {stop.name}</Tooltip>
+              <Tooltip pane="tooltipPane" direction="left" offset={[-5, 0]}>Via {stop.name}</Tooltip>
             </CircleMarker>
           ))}
         </Pane>
@@ -119,11 +120,11 @@ export default function RunMapCanvas({ data, comparison, selectedRoute, onRoute,
               <CircleMarker key={stop.id} center={[stop.latitude, stop.longitude]} radius={end ? 8 : starts.length ? 7 : 5.5}
                 pathOptions={{ color: "#fff", weight: 2, fillColor: end ? "#0f172a" : current ? blue : grey, fillOpacity: 1 }}>
                 {starts.length || end ? (
-                  <Tooltip permanent direction={end ? "bottom" : "top"} offset={[0, end ? 7 : -7]} opacity={1} className="font-semibold">
+                  <Tooltip pane="tooltipPane" permanent direction={end ? "bottom" : "top"} offset={[0, end ? 7 : -7]} opacity={1} className="font-semibold">
                     {starts.length ? starts.map(route => humanizeIdentifier(route.id).replace("Route ", "")).join(", ") : "Terminal"}
                   </Tooltip>
-                ) : <Tooltip>{stop.name}</Tooltip>}
-                <Popup maxWidth={240}>
+                ) : <Tooltip pane="tooltipPane">{stop.name}</Tooltip>}
+                <MapPopup>
                   <div className="min-w-44 space-y-1.5 text-xs text-secondary">
                     <strong className="block text-sm text-foreground">{stop.name}</strong>
                     <div>{serving.map(route => humanizeIdentifier(route.id)).join(", ")}</div>
@@ -136,7 +137,7 @@ export default function RunMapCanvas({ data, comparison, selectedRoute, onRoute,
                       ))}</tbody>
                     </table>
                   </div>
-                </Popup>
+                </MapPopup>
               </CircleMarker>
             );
           })}

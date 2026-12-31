@@ -1,9 +1,12 @@
 import pytest
 from fastapi.testclient import TestClient
+from ortools.sat.python import cp_model
 
 from app.api import deps
 from app.main import create_app
+from app.optimizer.cp_sat import AssignmentModel
 from app.optimizer.fallback import fallback_plan
+from app.optimizer.scoring import normalize_objective_weights
 from app.optimizer.solve import optimize
 from app.schemas.plan import Plan
 from app.simulation.engine import simulate
@@ -97,3 +100,40 @@ def test_late_breakdown_uses_committed_staging(campus):
     late = client.post("/api/v1/recover", json=request).json()
     assert not late["future_feasible"]
     assert late["plan"] is None
+
+
+@pytest.mark.parametrize("scenario_id", ["demand_surge", "combined_disruption", "fleet_shortage"])
+def test_reinforced_service_satisfies_load_and_availability_constraints(scenario_id):
+    network, scenario = deps.planning_inputs(scenario_id)
+    demand = deps.load_demand()
+    baseline = simulate(network, fallback_plan(network, scenario), scenario, demand)
+    plan = optimize(network, scenario, demand=demand, solver="cp_sat", time_limit_seconds=12)
+    candidate = simulate(network, plan, scenario, demand)
+    assert candidate.feasible
+    assert candidate.metrics.skipped_trips == candidate.metrics.capacity_violations == 0
+    assert baseline.metrics.total_demand == candidate.metrics.total_demand
+    assert candidate.metrics.unserved_passengers < baseline.metrics.unserved_passengers
+    assert all(job.vehicle_id not in scenario.unavailable_vehicle_ids for job in plan.assignments + plan.extra_trips)
+
+
+@pytest.mark.parametrize("direction", [-1, 1])
+def test_service_extension_requires_continuous_headways(campus, direction):
+    network, _ = campus
+    scenario = deps.load_scenario("normal")
+    seed = fallback_plan(network, scenario)
+    model = AssignmentModel(network, scenario, seed, normalize_objective_weights(), {})
+    trip = seed.assignments[0]
+    gap = network.routes_by_id[trip.route_id].max_headway_min
+    extras = [
+        trip.model_copy(update={"trip_id": f"extra_{index}", "departure_min": trip.departure_min + direction * gap * index})
+        for index in (1, 2)
+    ]
+    for job in extras:
+        model.active[job.trip_id] = model.model.new_bool_var(job.trip_id)
+    model.link_extra_departures(trip.route_id, [trip.departure_min], extras)
+    model.model.add(model.active["extra_2"] == 1)
+    solver = cp_model.CpSolver()
+    assert solver.solve(model.model) == cp_model.OPTIMAL
+    assert solver.value(model.active["extra_1"]) == 1
+    model.model.add(model.active["extra_1"] == 0)
+    assert solver.solve(model.model) == cp_model.INFEASIBLE

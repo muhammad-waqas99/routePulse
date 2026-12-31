@@ -10,7 +10,7 @@ The client uses `VITE_API_BASE_URL` as the backend origin and appends `/api/v1` 
 
 | Endpoint | Purpose |
 | --- | --- |
-| `GET /api/v1/operations/overview` | Loads operational data, including routes, stops, vehicles, trips, demand, and alerts. |
+| `GET /api/v1/operations/overview` | Loads operational data, including routes, stops, vehicles, trips, demand, and alerts. Route fields include `segmentTravelMin` rounded per segment by the simulator and `segmentDistanceKm`. |
 | `GET /api/v1/network` | Loads route segment travel and distance details. |
 | `GET /api/v1/scenarios` | Provides scenarios for the Recovery Planner and Performance Lab. |
 | `POST /api/v1/recover` | Replans future trips after a breakdown event. |
@@ -24,7 +24,7 @@ The frontend's primary optimization workflow uses `/api/v1/evaluate` rather than
 
 The backend returns JSON responses. Pydantic models validate and serialize responses for endpoints that define a `response_model`. The operations overview is returned as JSON assembled by its router.
 
-Frontend API modules map backend `snake_case` fields into frontend domain types. The operations overview and network requests run together so their data can be combined before rendering.
+Frontend API modules map backend `snake_case` fields into frontend domain types. Operations uses the overview response for both the timetable and its segment durations. The network endpoint remains available for detailed planning data.
 
 React hooks and pages handle loading states and request failures. If data cannot be loaded, an error message is displayed. Optimization errors reset the run state and are shown in the Recovery Planner or Performance Lab.
 
@@ -81,7 +81,7 @@ Set `VITE_API_BASE_URL` in the frontend deployment to the backend's production U
 After changing frontend environment variables, rebuild and redeploy the frontend if required by the hosting platform.
 ## 6. Planning inputs and history
 
-The scenario list comes from the configured dataset. See [scenario configuration](SCENARIOS.md). The evaluation and optimization endpoints accept a positive `evaluation_horizon_min`, a nonnegative `max_extra_trips` and a positive `time_limit_seconds`. A request can tighten a scenario limit. The API uses `solver` set to `cp_sat` by default. Use `greedy` for comparison. The optional nonnegative `operating_budget` caps the full timetable including travel between trips. Submit the same budget and extra-trip limit to validation and recovery. Check `feasible` before using a plan. A diagnostic plan can exceed the budget.
+New evaluations include a `scenario` snapshot of the planning settings. Older evaluation records may omit it. The scenario list comes from the configured dataset. See [scenario configuration](SCENARIOS.md). The evaluation and optimization endpoints accept a positive `evaluation_horizon_min`, a nonnegative `max_extra_trips` and a positive `time_limit_seconds`. A request can tighten a scenario limit. The API uses `solver` set to `cp_sat` by default. Use `greedy` for comparison. The optional nonnegative `operating_budget` caps the full timetable including travel between trips. Submit the same budget and extra-trip limit to validation and recovery. Check `feasible` before using a plan. A diagnostic plan can exceed the budget.
 
 When demand is omitted, validation and evaluation load the configured demand file. An explicit empty list represents zero passengers. Missing demand leaves capacity unverified. To validate a custom evaluation, supply the same demand. Connection buffers must be nonnegative.
 

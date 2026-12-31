@@ -1,3 +1,4 @@
+import AnalysisDetails from "./AnalysisDetails";
 import type { BackendEvaluationResponse } from "../../types/optimization";
 import type { Stop } from "../../types/operations";
 import { humanizeIdentifier } from "../../lib/presentation";
@@ -55,24 +56,25 @@ export default function PerformanceRunDetail({ evaluation, stops, error }: Props
         ) : null)}
       </dl>
       {findings.length > 0 && (
-        <details className="mt-3 text-sm" open={!validation?.feasible}>
-          <summary className="cursor-pointer font-medium">Constraint findings ({findings.length})</summary>
+        <div className="mt-3 text-sm">
+          <h4 className="font-medium">Constraint findings ({findings.length})</h4>
           <ul className="mt-2 max-h-56 list-disc space-y-1 overflow-auto pl-5 text-secondary">
             {findings.map((finding, index) => <li key={String(finding) + index}>{describeRun(String(finding), stops)}</li>)}
           </ul>
-        </details>
+        </div>
       )}
       {!!counts.size && (
-        <details className="mt-3 text-sm">
-          <summary className="cursor-pointer font-medium">Run activity</summary>
-          <dl className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
-            {[...counts].map(([event, count]) => (
-              <div key={event} className="flex justify-between gap-2">
-                <dt className="text-secondary">{humanizeIdentifier(event)}</dt><dd>{count.toLocaleString()}</dd>
-              </div>
-            ))}
-          </dl>
-        </details>
+        <div className="mt-3">
+          <AnalysisDetails title="Run activity">
+            <dl className="grid gap-x-5 gap-y-2 border-t border-border p-5 text-sm sm:grid-cols-2">
+              {[...counts].map(([event, count]) => (
+                <div key={event} className="flex justify-between gap-2">
+                  <dt className="text-secondary">{humanizeIdentifier(event)}</dt><dd>{count.toLocaleString()}</dd>
+                </div>
+              ))}
+            </dl>
+          </AnalysisDetails>
+        </div>
       )}
     </section>
   );

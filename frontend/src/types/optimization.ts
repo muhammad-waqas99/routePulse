@@ -1,3 +1,5 @@
+import type { BackendScenario } from "./scenarios";
+
 export type OptimizationStatus = "feasible" | "infeasible";
 
 export interface OptimizationTrip {
@@ -129,6 +131,7 @@ export interface BackendPlan {
 }
 
 export interface BackendEvaluationResponse {
+  scenario?: BackendScenario | null;
   evaluation_id: string | null;
   created_at: string | null;
   scenario_id: string;

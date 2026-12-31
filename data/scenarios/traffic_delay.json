@@ -4,10 +4,11 @@
   "evaluation_horizon_min": 780,
   "demand_multipliers": {},
   "travel_time_multipliers": {
-    "R01": 1.35,
     "R02": 1.35,
-    "R05": 1.35
+    "R05": 1.35,
+    "R06": 1.35
   },
   "unavailable_vehicle_ids": [],
-  "vehicle_delays_min": {}
+  "vehicle_delays_min": {},
+  "description": "Travel takes 35% longer on the three routes with the most demand."
 }

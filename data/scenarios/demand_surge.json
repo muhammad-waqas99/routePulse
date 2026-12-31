@@ -3,10 +3,16 @@
   "seed": 42,
   "evaluation_horizon_min": 780,
   "demand_multipliers": {
-    "S14": 1.8,
-    "S34": 1.8
+    "S08": 1.35,
+    "S16": 1.35,
+    "S18": 1.35,
+    "S20": 1.35,
+    "S25": 1.35,
+    "S31": 1.35,
+    "S32": 1.35
   },
   "travel_time_multipliers": {},
   "unavailable_vehicle_ids": [],
-  "vehicle_delays_min": {}
+  "vehicle_delays_min": {},
+  "description": "35% more demand at seven busy stops on five routes."
 }

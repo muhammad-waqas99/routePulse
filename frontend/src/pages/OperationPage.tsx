@@ -7,7 +7,7 @@ import {
   Clock,
   Route as RouteIcon,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 
 import type { OperationsData } from "../types/operations";
 
@@ -37,6 +37,19 @@ export default function OperationsPage({
   const [selectedStopId, setSelectedStopId] = useState<string | null>(
     null,
   );
+
+  const [selectedRouteId, setSelectedRouteId] = useState("all");
+  const [now, setNow] = useState(() => new Date());
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 30000);
+    return () => window.clearInterval(timer);
+  }, []);
+  const arrivalsByStop = useMemo(() => {
+    if (!operationsData) return new Map<string, ReturnType<typeof getNextStopArrival>>();
+    const { routes, stops, trips, etas } = operationsData;
+    const visible = routes.filter(route => selectedRouteId === "all" || route.id === selectedRouteId);
+    return new Map(stops.map(stop => [stop.id, getNextStopArrival(stop.id, visible, trips, etas, now)]));
+  }, [operationsData, selectedRouteId, now]);
 
   if (loading) {
     return (
@@ -75,7 +88,6 @@ export default function OperationsPage({
     alerts,
     routes,
     stops,
-    etas,
   } = operationsData;
 
   const availableBuses = vehicles.filter(
@@ -131,7 +143,7 @@ export default function OperationsPage({
       )
     : [];
 
-  const passengersWaiting = selectedStop
+  const stopDemand = selectedStop
     ? demand
         .filter((record) => record.stopId === selectedStop.id)
         .reduce(
@@ -141,7 +153,7 @@ export default function OperationsPage({
     : 0;
 
   const nextArrival = selectedStop
-    ? getNextStopArrival(selectedStop.id, routes, trips, etas)
+    ? arrivalsByStop.get(selectedStop.id)
     : undefined;
 
   return (
@@ -176,7 +188,7 @@ export default function OperationsPage({
                 Campus Transport Map
               </h3>
               <p className="mt-1 text-sm text-secondary">
-                Select a stop to view its details.
+                Select a stop for scheduled arrivals. Bus markers show starting locations.
               </p>
             </div>
 
@@ -184,8 +196,9 @@ export default function OperationsPage({
               stops={stops}
               routes={routes}
               vehicles={vehicles}
-              trips={trips}
-              etas={etas}
+              selectedRouteId={selectedRouteId}
+              onRouteSelect={setSelectedRouteId}
+              arrivalsByStop={arrivalsByStop}
               selectedStopId={selectedStopId}
               onStopSelect={setSelectedStopId}
             />
@@ -205,7 +218,7 @@ export default function OperationsPage({
                   Stop Details
                 </h3>
                 <p className="text-xs text-secondary">
-                  Selected campus stop
+                  Timetable estimate
                 </p>
               </div>
             </div>
@@ -245,11 +258,11 @@ export default function OperationsPage({
                 <div className="border-t border-border pt-4">
                   <div className="flex items-center gap-2 text-sm text-secondary">
                     <Users size={16} />
-                    <span>Passengers waiting</span>
+                    <span>Daily passenger demand</span>
                   </div>
 
                   <p className="mt-2 text-2xl font-semibold text-foreground">
-                    {passengersWaiting}
+                    {stopDemand}
                   </p>
                 </div>
 
@@ -305,11 +318,7 @@ export default function OperationsPage({
             Route Status
           </h2>
 
-          <RouteStatusTable
-            routes={routes}
-            vehicles={vehicles}
-            trips={trips}
-          />
+          <RouteStatusTable routes={routes} trips={trips} />
         </div>
 
         <div className="min-w-0 rounded-xl border border-border bg-white p-4 sm:p-5">

@@ -1,3 +1,4 @@
+import AnalysisDetails from "./AnalysisDetails";
 import { stopMetrics, stopValue, type RouteComparison } from "../../lib/routeComparison";
 import type { OperationsData } from "../../types/operations";
 
@@ -19,14 +20,8 @@ export default function StopActivity({ comparison, data, route }: Props) {
   const largest = baseline.recorded && candidate.recorded && ranked[0]?.difference ? ranked[0] : null;
 
   return (
-    <details className="border-t border-border">
-      <summary className="cursor-pointer px-4 py-3 text-sm font-medium hover:bg-slate-50 sm:px-5">
-        Stop activity
-        <span className="ml-2 text-xs font-normal text-secondary">
-          {largest ? `Largest change at ${largest.stop.name} · ${Math.abs(largest.difference)} ${largest.difference > 0 ? "more" : "fewer"} boardings` : `${stops.length} stops`}
-        </span>
-      </summary>
-      <div className="max-h-72 overflow-auto border-t border-border">
+    <AnalysisDetails title="Stop activity" summary={largest ? `Largest change at ${largest.stop.name} · ${Math.abs(largest.difference)} ${largest.difference > 0 ? "more" : "fewer"} boardings` : `${stops.length} stops`}>
+      <div className="border-t border-border">
         <table className="w-full min-w-[610px] text-right text-sm tabular-nums">
           <thead className="sticky top-0 bg-surface-secondary text-xs text-secondary">
             <tr>
@@ -48,6 +43,6 @@ export default function StopActivity({ comparison, data, route }: Props) {
           </tbody>
         </table>
       </div>
-    </details>
+    </AnalysisDetails>
   );
 }

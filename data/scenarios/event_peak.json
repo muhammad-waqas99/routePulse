@@ -3,12 +3,17 @@
   "seed": 42,
   "evaluation_horizon_min": 780,
   "demand_multipliers": {
-    "S02": 1.5,
-    "S03": 1.5,
-    "S30": 1.4
+    "S11": 1.5,
+    "S12": 1.5,
+    "S18": 1.5,
+    "S20": 1.5,
+    "S31": 1.5,
+    "S32": 1.5,
+    "S39": 1.5,
+    "S40": 1.5
   },
   "travel_time_multipliers": {},
   "unavailable_vehicle_ids": [],
   "vehicle_delays_min": {},
-  "description": "Higher demand near S02, S03 and S30 during a campus event."
+  "description": "50% more riders at eight stops across four routes for an event day."
 }

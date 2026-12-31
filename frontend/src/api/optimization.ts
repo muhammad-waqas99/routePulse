@@ -9,7 +9,7 @@ import type {
   OptimizationTrip,
   RunMetrics,
 } from "../types/optimization";
-import { humanizeIdentifier } from "../lib/presentation";
+import { humanizeIdentifier, scenarioLabel } from "../lib/presentation";
 
 function formatDeparture(value: number): string {
   const minute = Math.floor(value);
@@ -95,7 +95,7 @@ export const runOptimization = async (scenarioId: string): Promise<OptimizationR
     hardViolationCount: validation?.hard_violation_count ?? 0,
     runId: data.evaluation_id ?? data.baseline?.run_id ?? "unavailable",
     scenarioId: data.scenario_id,
-    scenarioName: data.scenario_id,
+    scenarioName: scenarioLabel(data.scenario_id),
     message: warnings.join(" "),
     warnings,
     validation: {

@@ -5,6 +5,7 @@ from time import monotonic
 from ortools.sat.python import cp_model
 
 from app.mobility import apply_closures, movement_matrix
+from app.optimizer.capacity_service import reinforce_overloads
 from app.optimizer.relief import schedule_relief
 from app.optimizer.scoring import normalize_objective_weights, score_plan
 from app.optimizer.solve import _offset, _ranked_extras, _resolve_departures, optimize
@@ -15,7 +16,7 @@ from app.schemas.plan import Plan, TripAssignment
 from app.schemas.scenario import PassengerDemand, Scenario
 from app.simulation.engine import simulate
 from app.simulation.travel_time import route_duration_min
-from app.validation.constraints import validate_plan
+from app.validation.constraints import CAPACITY_EXCEEDED, validate_plan
 
 
 def peak_loads(network: Network, scenario: Scenario, plan: Plan,
@@ -258,23 +259,55 @@ class AssignmentModel:
         for trip_id, edges in outgoing.items():
             self.model.add(sum(edges) <= self.choices[trip_id][vehicle_id])
 
+    def link_extra_departures(self, route_id: str, scheduled: list[int], extras: list[TripAssignment]):
+        route = self.routes[route_id]
+        first, last = min(scheduled), max(scheduled)
+        ordered = sorted(extras, key=lambda job: job.departure_min)
+        for index, job in enumerate(ordered):
+            minute = job.departure_min
+            active = self.active[job.trip_id]
+            for earlier in ordered[:index]:
+                if minute - earlier.departure_min < route.min_headway_min:
+                    self.model.add_at_most_one(active, self.active[earlier.trip_id])
+            if first - route.max_headway_min <= minute <= last + route.max_headway_min:
+                continue
+            direction = 1 if minute < first else -1
+            connections = [
+                self.active[other.trip_id] for other in ordered
+                if 0 < direction * (other.departure_min - minute) <= route.max_headway_min
+            ]
+            self.model.add(active <= sum(connections))
+
     def add_optional_services(self, options: list[TripAssignment], demand: list[PassengerDemand]):
         scheduled = defaultdict(list)
         for job in self.jobs:
             scheduled[job.route_id].append(job.departure_min)
-        extra_vars = []
-        windows = defaultdict(list)
+        extras_by_route = defaultdict(list)
+        benefits = defaultdict(list)
+        scheduled_wait = {}
+        for index, group in enumerate(demand):
+            waits = []
+            for route_id, times in scheduled.items():
+                route = self.routes[route_id]
+                if group.origin_stop_id not in route.stop_ids or group.destination_stop_id not in route.stop_ids:
+                    continue
+                origin = route.stop_ids.index(group.origin_stop_id)
+                if origin >= route.stop_ids.index(group.destination_stop_id):
+                    continue
+                start = group.arrival_time_min - _offset(route, origin, self.scenario)
+                waits.extend(time - start for time in times if start <= time <= start + group.max_wait_min)
+            scheduled_wait[index] = min(waits, default=None)
         for job in options:
             route = self.routes[job.route_id]
             times = scheduled[job.route_id]
             if not times or job.trip_id in self.active:
                 continue
             gap = min(abs(job.departure_min - time) for time in times)
-            if gap < route.min_headway_min or gap > route.max_headway_min:
+            if gap < route.min_headway_min:
                 continue
             self.add_job(job, True)
             active = self.active[job.trip_id]
-            extra_vars.append(active)
+            extras_by_route[job.route_id].append(job)
             self.jobs.append(job)
             for group_index, group in enumerate(demand):
                 if group.origin_stop_id not in route.stop_ids or group.destination_stop_id not in route.stop_ids:
@@ -284,17 +317,43 @@ class AssignmentModel:
                     continue
                 start = group.arrival_time_min - _offset(route, index, self.scenario)
                 end = start + group.max_wait_min
-                if start <= job.departure_min <= end and not any(start <= time <= end for time in times):
-                    count = round(group.passenger_count * self.scenario.demand_multipliers.get(group.origin_stop_id, 1))
-                    windows[group_index, count].append(active)
-        for (_, count), services in windows.items():
-            served = self.model.new_bool_var("")
-            self.model.add_max_equality(served, services)
-            self.penalties.append(-self.weights["unserved_passengers"] * count * served)
+                if not start <= job.departure_min <= end:
+                    continue
+                wait = job.departure_min - start
+                previous = scheduled_wait[group_index]
+                cost = self.weights["unserved_passengers"] if previous is None else previous * self.weights["passenger_wait"]
+                gain = cost - wait * self.weights["passenger_wait"]
+                if gain > 0:
+                    benefits[group_index].append((gain, active))
+        for route_id, extras in extras_by_route.items():
+            self.link_extra_departures(route_id, scheduled[route_id], extras)
+        for index, choices in benefits.items():
+            group = demand[index]
+            count = round(group.passenger_count * self.scenario.demand_multipliers.get(group.origin_stop_id, 1))
+            prior = 0.0
+            for gain in sorted({gain for gain, _ in choices}):
+                selected = [active for value, active in choices if value >= gain]
+                covered = self.model.new_bool_var("")
+                self.model.add_max_equality(covered, selected)
+                self.penalties.append(-(gain - prior) * count * covered)
+                prior = gain
         limit = self.scenario.max_extra_trips
         if limit is not None:
-            self.model.add(sum(extra_vars) + len(self.seed.extra_trips) <= limit)
+            extra_count = sum(self.active[job.trip_id] for extras in extras_by_route.values() for job in extras)
+            self.model.add(extra_count + len(self.seed.extra_trips) <= limit)
         self.jobs.sort(key=lambda t: (t.departure_min, t.trip_id))
+
+    def exclude_shortfalls(self, violations: list[dict]) -> bool:
+        changed = False
+        for issue in violations:
+            if issue["code"] != CAPACITY_EXCEEDED:
+                continue
+            trip_id = issue["trip_id"]
+            for vehicle_id, selected in self.choices[trip_id].items():
+                if self.vehicles[vehicle_id].capacity < issue["actual_load"]:
+                    self.model.add(selected == 0)
+                    changed = True
+        return changed
 
     def solve(self, seconds: float) -> tuple[Plan | None, str]:
         for vehicle in self.vehicles.values():
@@ -305,6 +364,9 @@ class AssignmentModel:
             if cents < cp_model.INT_MAX // 1000:
                 self.model.add(sum(self.costs) <= cents * 1000 + 499)
         self.model.minimize(sum(self.penalties))
+        return self.resolve(seconds)
+
+    def resolve(self, seconds: float) -> tuple[Plan | None, str]:
         solver = cp_model.CpSolver()
         solver.parameters.max_time_in_seconds = max(0.01, seconds)
         solver.parameters.num_search_workers = 8
@@ -338,7 +400,7 @@ def improves_plan(
 
 def plan_services(network: Network, scenario: Scenario, demand: list[PassengerDemand] | None,
                   objective_weights: dict[str, float] | None, seconds: int | None) -> Plan:
-    deadline = monotonic() + (seconds or 5)
+    deadline = monotonic() + (seconds or 8)
     weights = normalize_objective_weights(objective_weights)
     network = apply_closures(network, scenario)
     limit = scenario.max_extra_trips
@@ -365,11 +427,22 @@ def plan_services(network: Network, scenario: Scenario, demand: list[PassengerDe
         timed = optimize_departures(network, seed_scenario, seed, demand, weights, deadline)
         if timed and improves_plan(network, seed_scenario, timed, seed, demand, weights):
             seed = timed
+    if demand and limit != len(seed.extra_trips) and monotonic() < deadline:
+        if timed and not validate_plan(network, seed, scenario, demand)["feasible"]:
+            repaired = reinforce_overloads(network, scenario, timed, demand, weights, deadline)
+            if improves_plan(network, scenario, repaired, seed, demand, weights):
+                seed = repaired
+        reinforced = reinforce_overloads(network, scenario, seed, demand, weights, deadline)
+        if reinforced is not seed and monotonic() < deadline:
+            adjusted = optimize_departures(network, scenario, reinforced, demand, weights, deadline)
+            if adjusted and improves_plan(network, scenario, adjusted, reinforced, demand, weights):
+                reinforced = adjusted
+        seed = reinforced
     candidate = seed
     loads = peak_loads(network, scenario, seed, demand)
     if demand and scenario.max_trip_hold_min and monotonic() < deadline:
         report = validate_plan(network, seed, scenario, demand)
-        overloaded = {item["trip_id"] for item in report["violations"] if item["code"] == "CAPACITY_EXCEEDED"}
+        overloaded = {item["trip_id"] for item in report["violations"] if item["code"] == CAPACITY_EXCEEDED}
         if overloaded:
             base = timed or seed
             base_loads = loads if base is seed else peak_loads(network, scenario, base, demand)
@@ -384,6 +457,11 @@ def plan_services(network: Network, scenario: Scenario, demand: list[PassengerDe
         options = _ranked_extras(network, scenario, candidate, demand, None)
         model.add_optional_services(options[:60], demand)
     plan, status = model.solve(deadline - monotonic())
+    while plan and demand and monotonic() < deadline:
+        report = validate_plan(network, plan, scenario, demand)
+        if report["feasible"] or not model.exclude_shortfalls(report["violations"]):
+            break
+        plan, status = model.resolve(deadline - monotonic())
     if plan:
         plan_staging(network, scenario, plan)
     if plan and improves_plan(network, scenario, plan, seed, demand, weights):

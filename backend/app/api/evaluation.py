@@ -16,7 +16,7 @@ from app.optimizer.scoring import normalize_objective_weights
 from app.optimizer.solve import optimize
 from app.schemas.plan import Plan
 from app.schemas.planning import PlanningOptions
-from app.schemas.scenario import PassengerDemand
+from app.schemas.scenario import PassengerDemand, Scenario
 from app.simulation.store import save_run, simulate_run
 from app.simulation.models import SimulationResult
 from app.validation.constraints import validate_plan
@@ -43,6 +43,7 @@ class EvaluateResponse(BaseModel):
     """Baseline-vs-candidate comparison."""
 
     scenario_id: str
+    scenario: Scenario | None = None
     evaluation_id: str | None = None
     created_at: str | None = None
     baseline: SimulationResult | None = None
@@ -152,6 +153,7 @@ def evaluate_endpoint(request: EvaluateRequest) -> EvaluateResponse:
     response = EvaluateResponse(
         created_at=datetime.now(timezone.utc).isoformat(),
         scenario_id=request.scenario_id,
+        scenario=scenario,
         baseline=baseline_result,
         candidate=candidate_result,
         baseline_plan=baseline_plan,

@@ -1,3 +1,4 @@
+import PassengerCoverage from "../components/recovery-planner/PassengerCoverage";
 
 import {
   Play,
@@ -279,6 +280,8 @@ export default function RecoveryPlanner({
                 {result.status}
               </span>
             </div>
+
+            {result.backendResult && <PassengerCoverage evaluation={result.backendResult} />}
 
             {result.warnings.length > 0 && (
               <details className="rounded-lg border border-warning-border bg-warning-soft/50 p-4">

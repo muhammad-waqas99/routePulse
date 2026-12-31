@@ -48,17 +48,27 @@ export default function AnalysisSelect({ label, options, value, onChange, icon, 
     }
     position();
     window.addEventListener("resize", position);
-    window.addEventListener("scroll", position, true);
+    function handleScroll(event: Event) {
+      if (event.target !== menu.current) setActive(null);
+    }
+    window.addEventListener("scroll", handleScroll, true);
     document.addEventListener("pointerdown", dismiss);
     return () => {
       window.removeEventListener("resize", position);
-      window.removeEventListener("scroll", position, true);
+      window.removeEventListener("scroll", handleScroll, true);
       document.removeEventListener("pointerdown", dismiss);
     };
   }, [open]);
 
   useLayoutEffect(() => {
-    if (open) menu.current?.children[active]?.scrollIntoView({ block: "nearest" });
+    if (!open || !menu.current) return;
+    const list = menu.current;
+    const option = list.children[active];
+    if (!(option instanceof HTMLElement)) return;
+    const top = option.offsetTop;
+    const bottom = top + option.offsetHeight;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (bottom > list.scrollTop + list.clientHeight) list.scrollTop = bottom - list.clientHeight;
   }, [active, open]);
 
   function choose(index: number) {
