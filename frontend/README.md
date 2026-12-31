@@ -1,75 +1,37 @@
-# React + TypeScript + Vite
+# RoutePulse frontend
 
-This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
+React 19, TypeScript and Vite power the campus transport dashboard. Tailwind CSS styles the interface. React Leaflet displays maps and Recharts displays operating metrics.
 
-Currently, two official plugins are available:
+## Local development
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+Start the [FastAPI backend](../backend/README.md) first. Use Node.js 24 and npm from a second terminal at the repository root.
 
-## React Compiler
-
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
-
-## Expanding the ESLint configuration
-
-If you are developing a production application, we recommend updating the configuration to enable type-aware lint rules:
-
-```js
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-
-      // Remove tseslint.configs.recommended and replace with this
-      tseslint.configs.recommendedTypeChecked,
-      // Alternatively, use this for stricter rules
-      tseslint.configs.strictTypeChecked,
-      // Optionally, add this for stylistic rules
-      tseslint.configs.stylisticTypeChecked,
-
-      // Other configs...
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
-
+```powershell
+cd frontend
+npm ci
+npm run dev
 ```
 
-You can also install [eslint-plugin-react-x](https://npmx.dev/package/eslint-plugin-react-x) and [eslint-plugin-react-dom](https://npmx.dev/package/eslint-plugin-react-dom) for React-specific lint rules:
+Open [RoutePulse](http://localhost:5173). The Axios client defaults to `http://localhost:8000` and adds `/api/v1` when needed. To use another backend, copy `.env.example` to `.env.local` in `frontend/`, set `VITE_API_BASE_URL` and restart Vite. Allow the frontend origin in the backend CORS settings.
 
-```js
-// eslint.config.js
-import reactX from 'eslint-plugin-react-x'
-import reactDom from 'eslint-plugin-react-dom'
+## Dashboard
 
-export default defineConfig([
-  globalIgnores(['dist']),
-  {
-    files: ['**/*.{ts,tsx}'],
-    extends: [
-      // Other configs...
-      // Enable lint rules for React
-      reactX.configs['recommended-typescript'],
-      // Enable lint rules for React DOM
-      reactDom.configs.recommended,
-    ],
-    languageOptions: {
-      parserOptions: {
-        project: ['./tsconfig.node.json', './tsconfig.app.json'],
-        tsconfigRootDir: import.meta.dirname,
-      },
-      // other options...
-    },
-  },
-])
+| Page | What to check |
+| --- | --- |
+| Operations | Select a route and stop. The map popup and stop panel share the next scheduled arrival. Demand is a daily count. Bus markers group vehicles at configured starting stops. |
+| Simulation Scenarios | Select a scenario and choose **Run Optimization**. Review feasibility, passenger coverage, costs and timetable changes. |
+| Performance Lab | Select a saved evaluation or choose **Run analysis**. Compare original and updated assignments by bus and route. Open stop activity and trip schedules for details. |
 
+The maps use saved route shapes and OpenStreetMap tiles. A change in assigned buses or departure times can leave the road shape unchanged. See [architecture](../docs/architecture.md#maps-and-visualizations) for map data and [integration](../docs/INTEGRATION.md) for API contracts.
+
+## Verification
+
+Run these checks from `frontend/`. The tests use Node's built-in TypeScript support.
+
+```powershell
+node --test tests/*.test.mjs
+npm run lint
+npm run build
 ```
+
+For a browser check, open the scenario, saved run and bus menus with the keyboard. Use Escape to close them and check that the page stays in place. Repeat with the trip schedule on a narrow screen. Use `npm run preview` to serve `dist/` after building. If preview uses a different origin, include it in `ROUTEPULSE_CORS_ORIGINS`.
